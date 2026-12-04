@@ -84,8 +84,10 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
       center: null, nextUpload: 0, hasFrame: false};
   });
   let badge;
-  const triggerDown = new Map();
-  let hoveredAction = -1;
+  let focusedAction = 0;
+  let menuKey = "";
+  let stickArmed = false;
+  let clickArmed = false;
 
   function badgePose(viewer) {
     const matrix = viewer.transform.matrix;
@@ -95,41 +97,32 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
             center: add(add(axis(matrix, 12), mul(normal, -1.2)), mul(up, .32))};
   }
 
-  function clickActions(viewer, frame, space, hands, actions) {
-    hoveredAction = -1;
-    let chosen;
-    const present = new Set(hands);
-    for (const hand of triggerDown.keys()) {
-      if (!viewer || !present.has(hand)) triggerDown.delete(hand);
+  function selectAction(viewer, hands, actions, neutral) {
+    const key = JSON.stringify(actions.map(([label]) => label));
+    if (key !== menuKey) {
+      menuKey = key;
+      focusedAction = 0;
+      stickArmed = clickArmed = false;
     }
-    if (!viewer) return false;
-    const {center, right, up, normal} = badgePose(viewer);
-    const neutral = !hands.some(hand => hand.gamepad.buttons[1]?.pressed);
-    for (const hand of hands) {
-      const down = Boolean(hand.gamepad.buttons[0]?.pressed);
-      const pressed = triggerDown.get(hand) === false && down;
-      triggerDown.set(hand, down);
-      if (!actions.length || !neutral) continue;
-      const pose = frame.getPose(hand.targetRaySpace, space);
-      if (!pose || pose.emulatedPosition) continue;
-      const matrix = pose.transform.matrix;
-      const origin = axis(matrix, 12);
-      const direction = mul(axis(matrix, 8), -1);
-      const alignment = dot(direction, normal);
-      if (Math.abs(alignment) < 1e-5) continue;
-      const distance = dot(sub(center, origin), normal) / alignment;
-      if (distance < .12) continue;
-      const offset = sub(add(origin, mul(direction, distance)), center);
-      const x = dot(offset, right) / .58 + .5;
-      const y = .5 - dot(offset, up) / .145;
-      if (x >= 0 && x < 1 && y >= .53 && y <= .96) {
-        const index = Math.floor(x * actions.length);
-        hoveredAction = index;
-        if (pressed && !chosen) chosen = actions[index][1];
-      }
+    if (!viewer || !neutral || !hands.length || !actions.length) {
+      stickArmed = clickArmed = false;
+      return false;
     }
-    if (!chosen) return false;
-    chosen();
+    const axes = hands.flatMap(({gamepad}) => [gamepad.axes[2] || 0, gamepad.axes[3] || 0]);
+    const direction = axes.reduce((largest, axis) => Math.abs(axis) > Math.abs(largest) ? axis : largest, 0);
+    if (Math.abs(direction) < .25) stickArmed = true;
+    if (stickArmed && Math.abs(direction) > .65) {
+      focusedAction = (focusedAction + Math.sign(direction) + actions.length) % actions.length;
+      stickArmed = false;
+    }
+    const pressed = hands.some(({gamepad}) => gamepad.buttons[3]?.pressed);
+    if (!pressed) {
+      clickArmed = true;
+      return false;
+    }
+    if (!clickArmed) return false;
+    clickArmed = false;
+    actions[focusedAction][1]();
     return true;
   }
 
@@ -208,7 +201,7 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
   function updateBadge(text, recording, keys, actions) {
     const actionKey = JSON.stringify(actions.map(([label]) => label));
     if (!text || (badge?.text === text && badge.recording === recording && badge.keys === keys
-        && badge.actionKey === actionKey && badge.hovered === hoveredAction)) return;
+        && badge.actionKey === actionKey && badge.focused === focusedAction)) return;
     if (!badge) {
       const canvas = document.createElement("canvas");
       canvas.width = 768;
@@ -247,9 +240,9 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
                      canvas.width - (keys ? 135 : 30));
     actions.forEach(([label], index) => {
       const width = canvas.width / actions.length;
-      context.fillStyle = index === hoveredAction ? "#8be2d2" : "#30474d";
+      context.fillStyle = index === focusedAction ? "#8be2d2" : "#30474d";
       context.fillRect(index * width + 4, 102, width - 8, 82);
-      context.fillStyle = index === hoveredAction ? "#102b24" : "#dcfff6";
+      context.fillStyle = index === focusedAction ? "#102b24" : "#dcfff6";
       context.fillText(label, (index + .5) * width, 143, width - 20);
     });
     gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -258,7 +251,7 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
     badge.recording = recording;
     badge.keys = keys;
     badge.actionKey = actionKey;
-    badge.hovered = hoveredAction;
+    badge.focused = focusedAction;
   }
 
   function render(viewer, now, badgeText = "", recording = false, keys = "", actions = []) {
@@ -309,5 +302,5 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
     right = null;
     selected = drag = null;
   }
-  return {update, render, reset, clickActions};
+  return {update, render, reset, selectAction};
 }

@@ -120,7 +120,7 @@
         <label>窗口初始大小 <input id="camera-scale" type="range" min=".55" max="1.35" value="1" step=".05"></label>
       </div>
       <svg class="controller-guide" viewBox="0 0 320 136" role="img" aria-labelledby="controller-title">
-        <title id="controller-title">右手柄示意，左手 X 对应 A、Y 对应 B。A/X 录制或确认验收，B/Y 调视图或换验收选项，长按 B/Y 退出。遥操时推摇杆调夹爪。</title>
+        <title id="controller-title">右手柄示意，左手 X 对应 A、Y 对应 B。A/X 录制，B/Y 调视图，长按 B/Y 退出。松开侧握键后用摇杆选菜单，按下确认。</title>
         <g fill="none" stroke="#607981" stroke-width="1.2">
           <path d="M151 13c-23 2-34 19-33 38 1 15 8 24 16 31l8 36c3 14 25 15 31 1l11-34c14-8 22-19 22-35 0-22-17-40-39-38z" fill="#202f36"/>
           <path d="M83 18h36l16 11M58 103h48l27-28M198 45h22l13-3M185 69h34l14 14"/>
@@ -137,7 +137,7 @@
         <text x="6" y="107">侧握键</text>
         <text x="238" y="42">Y / B 调视图</text>
         <text x="238" y="57">长按退出</text>
-        <text x="238" y="87">X / A 录制 / 确认</text>
+        <text x="238" y="87">X / A 录制</text>
         <text x="220" y="116">扳机拖动</text>
         <text x="220" y="132">推摇杆缩放</text>
       </svg>
@@ -370,8 +370,6 @@ start.onclick = async () => {
     let recordingButton = true;
     let layoutPress;
     let layoutArmed = false;
-    let reviewEpisode;
-    let reviewIndex = 0;
     const reviewChoices = ["success", "failure", "discard"];
     const reviewLabels = {success: "保存成功", failure: "保存失败", discard: "弃用"};
 
@@ -445,14 +443,14 @@ start.onclick = async () => {
     if (waitingPreset && cameraVisible) nextCameraAt = performance.now() + 500;
     if (!waitingPreset) void openControl();
 
-    function goToWaiting() {
+    function moveBeforeFollowing(command) {
       if (waitingPhase !== "pending") return;
-      waitingPhase = "moving";
+      waitingPhase = command === "home" ? "homing" : "moving";
       waitingError = "";
       const socket = new WebSocket("wss://" + location.host + "/input");
       state.socket = socket;
       let arrived = false;
-      socket.onopen = () => socket.send("wait/" + waitingPreset);
+      socket.onopen = () => socket.send(command);
       socket.onmessage = ({data}) => {
         const reply = JSON.parse(data);
         if (reply.error) waitingError = reply.error;
@@ -461,11 +459,13 @@ start.onclick = async () => {
       socket.onclose = () => {
         if (active !== state) return;
         state.socket = null;
-        waitingPhase = arrived ? "done" : "pending";
-        if (arrived) {
+        const ready = arrived && command !== "home";
+        waitingPhase = ready ? "done" : "pending";
+        if (ready) {
           for (const side of sides) waitForNeutral.add(side);
           void openControl();
-        } else if (!waitingError) waitingError = "回位已停止";
+        } else if (arrived) waitingError = "已回零 · 可前往等待位";
+        else if (!waitingError) waitingError = "回位已停止";
       };
     }
 
@@ -495,23 +495,19 @@ start.onclick = async () => {
           }
         } else if (!layoutHand) {
           if (layoutPress && !layoutPress.consumed && controllers.has(layoutPress.hand)) {
-            if (recording?.canAccept && recording.reviewReady) reviewIndex = (reviewIndex + 1) % reviewChoices.length;
-            else if (!recording?.reviewing && waitingPhase === "done") editRequested = layoutPress.hand;
+            if (!recording?.reviewing && waitingPhase === "done") editRequested = layoutPress.hand;
           }
           layoutPress = null;
           layoutArmed = true;
         }
         const editing = windows.update(viewer, xrFrame, space, controllers, now, editRequested);
         const recordPressed = hands.some(controller => controller.gamepad.buttons[4]?.pressed);
-        if (recording?.episode !== reviewEpisode) {
-          reviewEpisode = recording?.episode;
-          reviewIndex = 0;
-        }
-        const choice = recording?.canAccept ? reviewChoices[reviewIndex] : "discard";
         const post = data => recordingFrame?.contentWindow.postMessage(data, location.origin);
-        const review = outcome => post({recordingReview: {outcome, episode: reviewEpisode}});
-        const actions = waitingPhase === "pending" ? [["前往等待位", goToWaiting], ["退出", () => finish(state, "已退出遥操。")]]
-          : waitingPhase === "moving" ? [["停止回位", () => {
+        const review = outcome => post({recordingReview: {outcome, episode: recording.episode}});
+        const actions = waitingPhase === "pending" ? [
+          ...(home.hidden ? [] : [["双臂回零", () => moveBeforeFollowing("home")]]),
+          ["前往等待位", () => moveBeforeFollowing("wait/" + waitingPreset)]
+        ] : waitingPhase !== "done" ? [["停止回位", () => {
             if (state.socket?.readyState === WebSocket.OPEN) state.socket.send("stop");
             else state.socket?.close();
           }]]
@@ -519,12 +515,10 @@ start.onclick = async () => {
             .map(outcome => [reviewLabels[outcome], () => review(outcome)])
           : !editing && recording?.finish ? [["结束录制", () => post({recordingToggle: true})]]
           : !editing && recording?.start ? [["开始录制", () => post({recordingToggle: true})]] : [];
-        const clicked = windows.clickActions(viewer, xrFrame, space, hands, actions);
+        const clicked = windows.selectAction(viewer, hands, actions, neutral && !layoutHand);
         if (active !== state) return;
         if (!clicked && waitingPhase === "done" && viewer && recordPressed && !recordingButton && !layoutHand && !editRequested && neutral) {
-          if (recording?.reviewReady) {
-            review(choice);
-          } else if (!editing && (recording?.start || recording?.finish)) {
+          if (!editing && !recording?.reviewing && (recording?.start || recording?.finish)) {
             post({recordingToggle: true});
           }
         }
@@ -566,13 +560,14 @@ start.onclick = async () => {
         }
         let badge = armsReady ? "遥操就绪" : "等待手柄";
         let keys = "";
-        if (waitingPhase === "moving") {
+        if (waitingPhase === "homing") {
+          badge = "正在回标定零位";
+        } else if (waitingPhase === "moving") {
           badge = "正在沿固定路线回位";
         } else if (waitingPhase === "pending") {
-          badge = waitingError || "确认路径畅通后前往等待位";
+          badge = waitingError || "推摇杆选择 · 按下确认";
         } else if (recording?.reviewing) {
-          badge = recording.reviewReady ? `${reviewLabels[choice]} · Y/B 换项` : "正在验收…";
-          if (recording.reviewReady) keys = "XA";
+          badge = recording.reviewReady ? "验收 · 推摇杆选择" : "正在验收…";
         } else if (editing) {
           badge = recording?.active ? "视图调整 · 仍在录制" : "遥操暂停 · 调整视图";
           keys = "YB";
