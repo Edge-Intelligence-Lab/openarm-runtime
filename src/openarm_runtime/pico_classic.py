@@ -2,7 +2,8 @@
 
 import asyncio
 from argparse import Namespace
-from contextlib import contextmanager, suppress
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager, suppress
 from functools import partial
 from hashlib import sha256
 from hmac import compare_digest
@@ -19,6 +20,7 @@ from types import SimpleNamespace
 
 from .config import Profile
 from .joints import JOINT_LIMITS
+from .table_return import NoTableRoute, TableReturn, plan_table_return
 
 LOG = logging.getLogger(__name__)
 INPUT_TIMEOUT = 0.25
@@ -295,7 +297,7 @@ def prepare_held_arm(session, arm, route, period, *, cancel=None):
     reference = tuple(arm.targets[mid] for mid in range(1, 9))
     if session.cancelled():
         return None
-    route.begin(observe(0), commanded_joints=reference, require_ready=cancel is not None)
+    route.begin(observe(0), commanded_joints=reference, require_ready=cancel is not None and route.ready_correction_rad is not None)
     sequence = 0
     while not session.cancelled():
         if cancel is not None and cancel.is_set():
@@ -313,6 +315,34 @@ def prepare_held_arm(session, arm, route, period, *, cancel=None):
         if delay > 0:
             time.sleep(delay)
     return None
+
+
+def planned_return_stage(request, session, arm, chain, bounds, period):
+    from openarm_policy.preparation import FixedJointPreparation
+
+    reference = tuple(arm.targets[mid] for mid in range(1, 9))
+    deadline = time.monotonic() + 2
+
+    def cancelled():
+        return session.cancel_correction.is_set() or session.cancelled() or time.monotonic() >= deadline
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        result = executor.submit(plan_table_return, request, chain, reference[:7], bounds[:7], cancelled)
+        while not result.done() and not cancelled():
+            started = time.monotonic()
+            arm.track(dict(enumerate(reference, 1)))
+            time.sleep(max(0, period - (time.monotonic() - started)))
+        if cancelled():
+            raise NoTableRoute("已取消规划" if session.cancel_correction.is_set() else "没有及时找到避桌路径")
+        path = result.result()
+    if any(abs(arm.states[mid].position - reference[mid - 1]) > .035 for mid in range(1, 8)):
+        raise NoTableRoute("机械臂尚未停稳，请松开握键后重试")
+    points = [dict(name=f"table_return_{index + 1}", joints_rad=joints)
+              for index, joints in enumerate(path)]
+    if request.gripper is not None:
+        points.append(dict(name="waiting_gripper", joints_rad=request.goal, gripper_rad=request.gripper))
+    return FixedJointPreparation(request.side, points, velocity_rad_s=math.radians(10),
+                                 settle_tolerance_rad=math.radians(3))
 
 
 def follow(session, profile, chain, *, open_arm=classic_right, side="right", velocity=.25):
@@ -365,17 +395,23 @@ def follow(session, profile, chain, *, open_arm=classic_right, side="right", vel
             if correction is not None:
                 from openarm_policy.preparation import PreparationStartError
 
-                bind_waiting_route(correction, period, bounds)
                 try:
-                    target = prepare_held_arm(session, arm, correction, period, cancel=session.cancel_correction)
+                    stage = (planned_return_stage(correction, session, arm, chain, bounds, period)
+                             if isinstance(correction, TableReturn) else correction)
+                    bind_waiting_route(stage, period, bounds)
+                    target = prepare_held_arm(session, arm, stage, period, cancel=session.cancel_correction)
                 except PreparationStartError:
                     outcome = "离等待位较远，请先回零。"
+                except NoTableRoute as exc:
+                    outcome = str(exc)
                 else:
                     if target is None:
                         return
                     reference = np.asarray(target)
                     aperture = reference[7]
-                    outcome = "已停止微调" if session.cancel_correction.is_set() else "已到等待位"
+                    outcome = ("已停止回位" if session.cancel_correction.is_set() else
+                               "已回零" if isinstance(correction, TableReturn) and correction.home else
+                               "已到等待位")
                 origin = None
                 await_release = True
                 with session.lock:
@@ -693,25 +729,49 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                     if message.type != web.WSMsgType.TEXT or message.data == "stop":
                         reason = ""
                         break
-                    if message.data.startswith("correct/"):
+                    if message.data.startswith(("correct/", "plan/")):
                         from .pico_collection import waiting_stage
 
-                        preset = recorder.presets.get(message.data.removeprefix("correct/"), {}) if recorder else {}
+                        parts = message.data.split("/", 2)
+                        planned = parts[0] == "plan"
+                        destination = parts[1] if planned and len(parts) == 3 else "wait"
+                        preset = recorder.presets.get(parts[-1], {}) if recorder else {}
                         status = "无法微调等待位"
-                        if (preset.get("waiting_route") and not recorder.collection.status_snapshot()["episode_id"]):
+                        requests = {}
+                        if preset and not recorder.collection.status_snapshot()["episode_id"]:
                             try:
-                                correction = waiting_stage(preset, correction=True)
-                                target_session = sessions[correction.side]
+                                if planned and preset.get("return_table") and destination in ("home", "wait"):
+                                    ready = preset.get("waiting_pose_rad", {})
+                                    for side in sessions if destination == "home" else ready:
+                                        target = ready.get(side)
+                                        route = preset.get("waiting_route", {}) if target else {}
+                                        landmarks = tuple(tuple(waypoint["joints_rad"]) for waypoint in route.get("waypoints", []))
+                                        if target:
+                                            landmarks += (tuple(target[:7]), (0.,) * 7)
+                                        requests[side] = TableReturn(
+                                            preset["return_table"], side,
+                                            (0.,) * 7 if destination == "home" else tuple(target[:7]),
+                                            0. if destination == "home" else target[7], landmarks,
+                                            home=destination == "home")
+                                elif not planned and preset.get("waiting_route"):
+                                    correction = waiting_stage(preset, correction=True)
+                                    requests = {correction.side: correction}
                             except (ValueError, KeyError):
-                                pass
-                            else:
-                                with target_session.lock:
-                                    if (target_session.arm_ready.is_set() and not target_session.stopped
-                                            and target_session.correction_status != "running"):
-                                        target_session.cancel_correction.clear()
-                                        target_session.correction_status = "running"
-                                        target_session.correction = correction
-                                        status = "running"
+                                requests = {}
+                        if planned:
+                            status = "返回请求暂不可用，请检查机械臂与录制状态"
+                        with ExitStack() as stack:
+                            targets = {side: sessions[side] for side in requests if side in sessions}
+                            for target_session in targets.values():
+                                stack.enter_context(target_session.lock)
+                            if (targets and len(targets) == len(requests) and
+                                    not any(current.correction_status for current in sessions.values()) and
+                                    all(current.arm_ready.is_set() and not current.stopped for current in targets.values())):
+                                for side, target_session in targets.items():
+                                    target_session.cancel_correction.clear()
+                                    target_session.correction_status = "running"
+                                    target_session.correction = requests[side]
+                                status = "running"
                         await socket.send_json({"correction": status})
                         continue
                     if message.data == "cancel-correction":
@@ -736,11 +796,14 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                         "starting" if session.ready.is_set() else "waiting"
                         for side, session in sessions.items()
                     }}
-                    for session in sessions.values():
-                        with session.lock:
-                            result = session.correction_status
-                            if result and result != "running":
-                                reply["correction"] = result
+                    with ExitStack() as stack:
+                        for session in sessions.values():
+                            stack.enter_context(session.lock)
+                        results = [session.correction_status for session in sessions.values() if session.correction_status]
+                        if results and "running" not in results:
+                            reply["correction"] = next((result for result in results
+                                                        if result not in ("已回零", "已到等待位")), results[0])
+                            for session in sessions.values():
                                 session.correction_status = None
                     await socket.send_json(reply)
             except ConnectionError:

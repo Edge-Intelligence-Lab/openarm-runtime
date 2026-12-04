@@ -260,7 +260,7 @@ def validate_presets(presets, available):
         required = {"task", "streams"}
         if (not key.strip() or len(key) > 100 or not isinstance(preset, dict)
                 or not required <= preset.keys()
-                or preset.keys() - required - {"waiting_pose_rad", "waiting_route", "preview"}):
+                or preset.keys() - required - {"waiting_pose_rad", "waiting_route", "preview", "return_table"}):
             raise ValueError(f"Invalid recording preset: {key}")
         task = text(preset, "task", 200)
         streams = preset["streams"]
@@ -286,6 +286,10 @@ def validate_presets(presets, available):
         if "waiting_route" in preset:
             waiting_stage(preset)
             result[key]["waiting_route"] = preset["waiting_route"]
+        if "return_table" in preset:
+            from .table_return import validate_table
+
+            result[key]["return_table"] = validate_table(preset["return_table"])
     return result
 
 

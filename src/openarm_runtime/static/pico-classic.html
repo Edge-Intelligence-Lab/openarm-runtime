@@ -378,6 +378,9 @@ start.onclick = async () => {
     let socketDeadline = Infinity;
     let switching = false;
     let correcting = false;
+    let returnDestination;
+    let queuedReturn;
+    let returnStartDeadline = 0;
     let recordRequestedUntil = 0;
     let previousRecordingPhase;
     let shownWaitingError = "";
@@ -394,6 +397,8 @@ start.onclick = async () => {
       for (const side of sides) waitForNeutral.add(side);
       armsReady = false;
       correcting = false;
+      queuedReturn = null;
+      returnDestination = null;
       cameraCount = 0;
       nextCameraAt = Infinity;
       updateCameras([], false);
@@ -424,7 +429,10 @@ start.onclick = async () => {
           const reply = JSON.parse(event.data);
           if (reply.correction) {
             correcting = reply.correction === "running";
-            if (!correcting) waitingError = reply.correction === "已到等待位" ? "" : reply.correction;
+            if (!correcting) {
+              returnDestination = null;
+              waitingError = reply.correction === "已到等待位" ? "" : reply.correction;
+            }
             if (!reply.arms) return;
           }
           if (!reply.arms) {
@@ -448,6 +456,11 @@ start.onclick = async () => {
             armsReady = true;
             retryDelay = 250;
             if (cameraVisible) nextCameraAt = performance.now() + 500;
+          }
+          if (queuedReturn && reply.arms[waitingSide] === "ready"
+              && (returnDestination !== "home" || sides.every(side => reply.arms[side] === "ready"))) {
+            socket.send(queuedReturn);
+            queuedReturn = null;
           }
           const text = armStatus(reply.arms);
           if (text !== shownStatus) {
@@ -482,6 +495,22 @@ start.onclick = async () => {
     function moveBeforeFollowing(command) {
       if (switching || correcting || !["pending", "done"].includes(waitingPhase)) return;
       const previous = state.socket;
+      if (recordingState?.tableReturn && waitingPreset) {
+        if (previous && previous.readyState !== WebSocket.OPEN) return;
+        returnDestination = command === "home" ? "home" : "wait";
+        const request = `plan/${returnDestination}/${waitingPreset}`;
+        correcting = true;
+        waitingError = "";
+        for (const side of sides) releaseBeforeGrip.add(side);
+        if (previous) previous.send(request);
+        else {
+          queuedReturn = request;
+          returnStartDeadline = performance.now() + 8000;
+          waitingPhase = "done";
+          void openControl();
+        }
+        return;
+      }
       if (previous) {
         if (previous.readyState !== WebSocket.OPEN) return;
         if (command.startsWith("wait/")) {
@@ -571,6 +600,12 @@ start.onclick = async () => {
         }
         const post = data => recordingFrame?.contentWindow.postMessage(data, location.origin);
         const review = outcome => post({recordingReview: {outcome, episode: recording.episode}});
+        if (queuedReturn && now >= returnStartDeadline) {
+          queuedReturn = null;
+          returnDestination = null;
+          correcting = false;
+          waitingError = "机械臂未就绪，未开始规划";
+        }
         if (recordRequestedUntil && (now >= recordRequestedUntil || recording?.start)) {
           if (recording?.start) post({recordingToggle: true});
           else waitingError = "录制数据流未就绪";
@@ -580,6 +615,12 @@ start.onclick = async () => {
         const canMove = !switching && !moving && !recordRequestedUntil && !recording?.active && !recording?.reviewing
           && (!state.socket || (armsReady && state.socket.readyState === WebSocket.OPEN));
         const stopMove = () => {
+          if (queuedReturn) {
+            queuedReturn = null;
+            correcting = false;
+            returnDestination = null;
+            return;
+          }
           if (state.socket?.readyState === WebSocket.OPEN) state.socket.send(correcting ? "cancel-correction" : "stop");
           else state.socket?.close();
         };
@@ -594,12 +635,12 @@ start.onclick = async () => {
           }
         };
         const actions = [
-          waitingPhase === "homing" ? ["停止回位", stopMove, false, "home"]
+          waitingPhase === "homing" || (correcting && returnDestination === "home") ? ["停止回位", stopMove, false, "home"]
             : ["双臂回零", () => moveBeforeFollowing("home"), home.hidden || !canMove, "home"],
-          waitingPhase === "moving" || correcting ? ["停止回位", stopMove, false, "wait"]
+          waitingPhase === "moving" || (correcting && returnDestination !== "home") ? ["停止回位", stopMove, false, "wait"]
             : ["前往等待位", () => moveBeforeFollowing("wait/" + waitingPreset), !waitingPreset || !canMove, "wait"],
           [recording?.active ? "结束录制" : "开始录制", recordAction,
-            switching || !!recordRequestedUntil || !!recording?.reviewing ||
+            switching || correcting || !!recordRequestedUntil || !!recording?.reviewing ||
               !(recording?.finish || recording?.start || canStartWithoutWait), "record"],
           ...reviewChoices.map(outcome => [reviewLabels[outcome], () => review(outcome),
             !recording?.reviewReady || (!recording.canAccept && outcome !== "discard"), outcome]),
