@@ -115,7 +115,7 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
       focusedAction = (focusedAction + Math.sign(direction) + actions.length) % actions.length;
       stickArmed = false;
     }
-    const pressed = hands.some(({gamepad}) => gamepad.buttons[3]?.pressed);
+    const pressed = hands.some(({gamepad}) => gamepad.buttons[0]?.pressed);
     if (!pressed) {
       clickArmed = true;
       return false;

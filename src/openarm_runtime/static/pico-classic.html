@@ -120,7 +120,7 @@
         <label>窗口初始大小 <input id="camera-scale" type="range" min=".55" max="1.35" value="1" step=".05"></label>
       </div>
       <svg class="controller-guide" viewBox="0 0 320 136" role="img" aria-labelledby="controller-title">
-        <title id="controller-title">右手柄示意，左手 X 对应 A、Y 对应 B。A/X 录制，B/Y 调视图，长按 B/Y 退出。松开侧握键后用摇杆选菜单，按下确认。</title>
+        <title id="controller-title">右手柄示意，左手 X 对应 A、Y 对应 B。A/X 录制，B/Y 调视图，长按 B/Y 退出。松开侧握键后用摇杆选菜单，扣扳机确认。</title>
         <g fill="none" stroke="#607981" stroke-width="1.2">
           <path d="M151 13c-23 2-34 19-33 38 1 15 8 24 16 31l8 36c3 14 25 15 31 1l11-34c14-8 22-19 22-35 0-22-17-40-39-38z" fill="#202f36"/>
           <path d="M83 18h36l16 11M58 103h48l27-28M198 45h22l13-3M185 69h34l14 14"/>
@@ -515,7 +515,8 @@ start.onclick = async () => {
             .map(outcome => [reviewLabels[outcome], () => review(outcome)])
           : !editing && recording?.finish ? [["结束录制", () => post({recordingToggle: true})]]
           : !editing && recording?.start ? [["开始录制", () => post({recordingToggle: true})]] : [];
-        const clicked = windows.selectAction(viewer, hands, actions, neutral && !layoutHand);
+        const gripsReleased = !hands.some(({gamepad}) => gamepad.buttons[1]?.pressed);
+        const clicked = windows.selectAction(viewer, hands, actions, gripsReleased && !layoutHand);
         if (active !== state) return;
         if (!clicked && waitingPhase === "done" && viewer && recordPressed && !recordingButton && !layoutHand && !editRequested && neutral) {
           if (!editing && !recording?.reviewing && (recording?.start || recording?.finish)) {
@@ -565,9 +566,9 @@ start.onclick = async () => {
         } else if (waitingPhase === "moving") {
           badge = "正在沿固定路线回位";
         } else if (waitingPhase === "pending") {
-          badge = waitingError || "推摇杆选择 · 按下确认";
+          badge = waitingError || "摇杆选择 · 扳机确认";
         } else if (recording?.reviewing) {
-          badge = recording.reviewReady ? "验收 · 推摇杆选择" : "正在验收…";
+          badge = recording.reviewReady ? "验收 · 摇杆选择 · 扳机确认" : "正在验收…";
         } else if (editing) {
           badge = recording?.active ? "视图调整 · 仍在录制" : "遥操暂停 · 调整视图";
           keys = "YB";

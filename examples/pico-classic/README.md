@@ -131,15 +131,15 @@ arms can be controlled or which cameras can be previewed. No operator name is sa
   record, expand it and select a preset before entering immersive mode. With
   both grips and triggers released, press left **X** or right **A** to start or
   finish recording. In the headset menu, tilt either thumbstick to select
-  a review outcome and press the stick to confirm. Hold **Y/B** to leave immersive mode when not
+  a review outcome and press the index trigger to confirm. Hold **Y/B** to leave immersive mode when not
   recording, or use the headset's system exit. The same page also allows review
   outside immersive mode. Ending the control session mid-recording invalidates
   that episode.
 
 For a preset with `waiting_pose_rad` and `waiting_route`, the headset shows
 **前往等待位** before manual following begins. For a dual-arm setup the same
-menu offers **双臂回零**. Release the grips and triggers, tilt either thumbstick
-to select a menu item, then press the stick to confirm. The route specifies a start region
+menu offers **双臂回零**. Release the grips, tilt either thumbstick to select a
+menu item, then press the index trigger to confirm. The route specifies a start region
 (`start_reference_rad`, `start_tolerance_rad`) and ordered joint `waypoints`.
 The arm settles at each waypoint before moving on, then reaches the target
 and sets the gripper opening. It refuses an out-of-region starting pose.
