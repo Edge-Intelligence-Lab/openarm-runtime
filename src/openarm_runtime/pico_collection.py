@@ -10,7 +10,7 @@ from .joints import JOINT_LIMITS
 
 
 class PicoCollection:
-    def __init__(self, collection, sides, presets=None):
+    def __init__(self, collection, sides, presets=None, *, select_task=False):
         self.collection = collection
         self.tracking = set()
         self.generations = dict.fromkeys(sides, 0)
@@ -30,6 +30,9 @@ class PicoCollection:
             collection.register(f"robot/{side}", encoding="mit_exchange",
                                 timestamp_semantics="dispatch_started")
         self.presets = validate_presets(presets, collection.streams)
+        if select_task and len(self.presets) != 1:
+            raise ValueError("--task must describe exactly one task")
+        self.default_preset = next(iter(self.presets)) if select_task else None
 
     def observe(self, side, event):
         self.collection.emit(f"robot/{side}", event["dispatch_started_at"], event)
@@ -126,7 +129,8 @@ class PicoCollection:
                         counts = {name: episode.stats.get(name, {}).get("count", 0)
                                   for name in episode.manifest["streams"]}
             return web.json_response({**snapshot, "tracking": tracking,
-                                      "presets": self.presets, "sample_counts": counts}, headers=headers)
+                                      "presets": self.presets, "default_preset": self.default_preset,
+                                      "sample_counts": counts}, headers=headers)
 
         async def command(request):
             if (not authenticated(request, token)

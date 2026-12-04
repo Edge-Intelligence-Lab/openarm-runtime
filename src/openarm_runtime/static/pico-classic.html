@@ -159,6 +159,9 @@ const revision = document.querySelector('meta[name="pico-revision"]').content;
 const recordingPanel = document.querySelector("#recording-panel");
 const recordingFrame = recordingPanel?.querySelector("iframe");
 let recordingState;
+const autoTask = recordingFrame?.hasAttribute("data-auto-task");
+let taskLoaded;
+const initialTask = new Promise(resolve => { taskLoaded = resolve; });
 recordingPanel?.addEventListener("toggle", () => {
   if (recordingPanel.open && !recordingFrame.hasAttribute("src")) {
     recordingFrame.src = recordingFrame.dataset.src;
@@ -169,8 +172,12 @@ addEventListener("message", event => {
   if (Number.isFinite(event.data?.recordingHeight)) {
     recordingFrame.style.height = `${Math.min(1600, Math.max(72, event.data.recordingHeight))}px`;
   }
-  if (event.data?.recordingState) recordingState = event.data.recordingState;
+  if (event.data?.recordingState) {
+    recordingState = event.data.recordingState;
+    if (recordingState.loaded) taskLoaded();
+  }
 });
+if (autoTask) recordingFrame.src = recordingFrame.dataset.src;
 let active = null;
 
 function message(text, error = false) {
@@ -325,6 +332,16 @@ start.onclick = async () => {
     session.addEventListener("end", () => finish(state, "已退出 WebXR。"));
     const info = await connect(state);
     if (!info) return;
+    if (autoTask && !recordingState?.loaded) {
+      const signal = AbortSignal.timeout(4000);
+      const connectPanel = () => recordingFrame.contentWindow.postMessage({recordingConnect: true}, location.origin);
+      recordingFrame.addEventListener("load", connectPanel, {once: true, signal});
+      connectPanel();
+      await Promise.race([initialTask, new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("任务配置未就绪，请刷新后重试。")), {once: true});
+      })]);
+      if (active !== state) return;
+    }
     const sides = info.sides ?? ["right"];
     const cameras = info.cameras ?? (info.camera ? ["head"] : []);
     const space = await session.requestReferenceSpace("local-floor").catch(() => session.requestReferenceSpace("local"));

@@ -445,7 +445,7 @@ async def return_home(socket, session):
 
 def application(profile=None, chain=None, *, token=None, camera=None, cameras=None,
                 runner=follow, passwordless=False, allow_unreadable_mode=False, collection=None,
-                recording_presets=None):
+                recording_presets=None, select_task=False):
     from aiohttp import web
 
     # A hardware session is an exclusive websocket lifetime, including cleanup.
@@ -459,7 +459,7 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
     recorder = None
     if collection is not None:
         from .pico_collection import PicoCollection
-        recorder = PicoCollection(collection, sides, recording_presets)
+        recorder = PicoCollection(collection, sides, recording_presets, select_task=select_task)
         cameras = recorder.cameras
     active_sessions = {}
     active_socket = None
@@ -478,6 +478,8 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
         <iframe title="示范录制" data-src="/record/panel"></iframe>
       </div>
     </details>''', 1)
+        if recorder.default_preset is not None:
+            page = page.replace('data-src="/record/panel"', 'data-src="/record/panel" data-auto-task', 1)
     revision = sha256((page + "\0" + camera_script).encode()).hexdigest()[:16]
     page = page.replace("__PICO_REVISION__", revision, 1)
     no_cache = {"Cache-Control": "no-store"}
@@ -805,6 +807,13 @@ def serve_classic(args):
     import ssl
     from aiohttp import web
 
+    recording_presets = None
+    if args.recording_presets is not None:
+        from .pico_collection import load_presets
+
+        recording_presets = load_presets(args.recording_presets)
+        if args.task is not None and (not isinstance(recording_presets, dict) or len(recording_presets) != 1):
+            raise ValueError("--task must describe exactly one task")
     if args.smoke:
         app = application()
         assert any(route.resource.canonical == "/input" for route in app.router.routes())
@@ -814,10 +823,6 @@ def serve_classic(args):
             from scipy.spatial.transform import Rotation  # noqa: F401
         if args.ik_profile is not None:
             load_arms(args.ik_profile)
-        if args.recording_presets is not None:
-            from .pico_collection import load_presets
-
-            load_presets(args.recording_presets)
         print("PICO Classic integration import and routes OK; no devices opened")
         return
     if not all((args.config, args.ik_profile, args.cert, args.key)):
@@ -843,10 +848,10 @@ def serve_classic(args):
     cameras = {name: path for name, path in (
         ("head", args.camera), ("left", args.left_wrist_camera), ("right", args.right_wrist_camera)
     ) if path}
-    def serve(collection=None, recording_presets=None):
+    def serve(collection=None):
         web.run_app(application(profile, arms, token=token, cameras=cameras, runner=runners,
                                 passwordless=args.passwordless, collection=collection,
-                                recording_presets=recording_presets,
+                                recording_presets=recording_presets, select_task=args.task is not None,
                                 allow_unreadable_mode=args.allow_unreadable_mode),
                     host=args.host, port=args.port, ssl_context=context)
 
@@ -858,10 +863,9 @@ def serve_classic(args):
     if cameras:
         raise ValueError("In collection mode, configure cameras only in the collection video profile")
     from openarm_collection.sources import configured
-    from .pico_collection import load_presets
     from dataclasses import asdict
 
     with configured(args.collection_profile) as collection:
         collection.context.update(follower_profile=asdict(profile),
                                   ik_profile=json.loads(args.ik_profile.read_text()))
-        serve(collection, load_presets(args.recording_presets) if args.recording_presets else None)
+        serve(collection)

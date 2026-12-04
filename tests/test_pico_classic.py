@@ -324,6 +324,23 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 collection.close()
 
+    async def test_selected_launch_task_preloads_panel_without_starting_capture(self):
+        from openarm_collection import Collection
+
+        with TemporaryDirectory() as root:
+            collection = Collection(Path(root))
+            try:
+                app = application(collection=collection, passwordless=True, select_task=True,
+                                  recording_presets={"upright": {"task": "圆柱扶正", "streams": ["robot/right"]}})
+                async with TestClient(TestServer(app)) as client:
+                    page = await (await client.get("/")).text()
+                    self.assertIn('data-src="/record/panel" data-auto-task', page)
+                    status = await (await client.get("/record/status")).json()
+                    self.assertEqual(status["default_preset"], "upright")
+                    self.assertIsNone(status["episode_id"])
+            finally:
+                collection.close()
+
     async def test_start_exit_loss_and_explicit_restart(self):
         response = await self.client.get("/")
         self.assertEqual(response.status, 200)

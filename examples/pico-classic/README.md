@@ -127,8 +127,10 @@ preset. Other examples of stream names are `robot/right` and `tactile/left_pad`.
 An episode saves only the selected streams; the preset does not change which
 arms can be controlled or which cameras can be previewed. No operator name is saved.
 
-- **PICO:** open `/`. Leave **示范录制** collapsed for normal teleoperation. To
-  record, expand it and select a preset before entering immersive mode. With
+- **PICO:** open `/`. A task supplied with `--task` is already selected, even
+  with **示范录制** collapsed. For a legacy list of presets, expand the panel
+  and select a task before entering immersive mode. Recording still begins
+  only when you choose to start it. With
   both grips and triggers released, press left **X** or right **A** to start or
   finish recording. In the headset menu, tilt either thumbstick to select
   a review outcome and press the index trigger to confirm. Hold **Y/B** to leave immersive mode when not

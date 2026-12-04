@@ -113,6 +113,7 @@ const streamNames = {"robot/left": "左臂运动", "robot/right": "右臂运动"
 const labels = {idle: "待机", ready: "待机", recording: "录制中", draining: "写入中",
                 review: "待验收", incomplete: "数据不完整", closed: "已关闭"};
 let status = null;
+let initialSelection = true;
 let busy = false;
 let connected = false;
 let commandVersion = 0;
@@ -189,6 +190,7 @@ function render() {
     return row;
   }));
   parent.postMessage({recordingState: {
+    loaded: Boolean(status),
     selected: Boolean(preset), presetKey: get("preset").value, canWait: Boolean(preset?.waiting_route),
     waitingSide: Object.keys(preset?.waiting_pose_rad || {})[0],
     canAccept: state === "review", reviewReady: reviewing && !busy, episode: status?.episode_id,
@@ -204,8 +206,10 @@ function apply(data) {
     const current = select.value;
     select.replaceChildren(new Option("不录制", ""), ...Object.entries(data.presets)
       .map(([key, preset]) => new Option(preset.task, key)));
-    select.value = current in data.presets ? current : "";
+    select.value = initialSelection && data.default_preset ? data.default_preset
+      : current in data.presets ? current : "";
   }
+  initialSelection = false;
   if (data.episode_id && data.episode_id !== status?.episode_id) {
     get("outcome").value = "";
     get("note").value = "";
@@ -285,6 +289,7 @@ new ResizeObserver(([entry]) => {
 }).observe(document.querySelector("main"));
 addEventListener("message", event => {
   if (event.origin !== location.origin || event.source !== parent) return;
+  if (event.data?.recordingConnect === true && !connected) void connect();
   if (event.data?.recordingToggle === true) {
     if (!get("finish").hidden && !get("finish").disabled) get("finish").click();
     else if (status && ["ready", "idle"].includes(status.state) && get("preset").value && !busy) {
