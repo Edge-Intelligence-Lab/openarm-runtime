@@ -14,6 +14,14 @@ def write_json(path, value):
 def deployment_options(data, source):
     if source.stat().st_mode & 0o077:
         raise ValueError("PICO deployment contains credentials; set file permissions to 600")
+    if data.get("schema") == "openarm.deployment/1":
+        data = dict(data)
+        pico = data.pop("pico", None)
+        if not isinstance(pico, dict) or pico.keys() - {"tls", "host", "port", "passwordless"}:
+            raise ValueError("Invalid pico section in OpenArm deployment")
+        if data.keys() & {"tls", "host", "port", "passwordless"}:
+            raise ValueError("Put PICO listener and TLS options inside the pico section")
+        data.update(pico)
     required = {"config", "ik_profile", "gravity_profiles", "tls"}
     optional = {"runtime_python", "host", "port", "allow_unreadable_mode", "passwordless",
                 "collection_profile", "recording_presets"}

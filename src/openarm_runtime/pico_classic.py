@@ -716,7 +716,7 @@ def launch(args):
     if args.profile is not None:
         source = args.profile.expanduser().resolve()
         data = json.loads(source.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and data.get("schema") == "openarm.pico-deployment/1":
+        if isinstance(data, dict) and data.get("schema") in ("openarm.deployment/1", "openarm.pico-deployment/1"):
             from .pico_deployment import deployment_options
 
             with deployment_options(data, source) as path:

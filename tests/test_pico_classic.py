@@ -34,14 +34,16 @@ class StartupProfileTests(unittest.TestCase):
             root = Path(directory)
             source = root / "deployment.json"
             source.touch(mode=0o600)
-            data = {"schema": "openarm.pico-deployment/1", "config": {"format": "classic"},
+            data = {"schema": "openarm.deployment/1", "config": {"format": "classic"},
                     "ik_profile": {"left": {"urdf": "models/arm.urdf"}},
                     "gravity_profiles": {"left": {"urdf": "models/arm.urdf"}},
                     "collection_profile": {"root": "recordings", "cameras": [{"name": "head", "device": "camera"}]},
                     "recording_presets": {"test": {"task": "upright", "streams": ["robot/left"]}},
-                    "tls": {"cert": "certificate fixture", "key": "key fixture", "token": "token fixture"}}
+                    "pico": {"host": "localhost",
+                             "tls": {"cert": "certificate fixture", "key": "key fixture", "token": "token fixture"}}}
             with deployment_options(data, source) as startup:
                 config = json.loads(startup.read_text())
+                self.assertEqual(config["host"], "localhost")
                 key = Path(config["key"])
                 self.assertEqual(key.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(json.loads(Path(config["ik_profile"]).read_text())["left"]["urdf"],

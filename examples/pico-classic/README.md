@@ -37,20 +37,8 @@ Use a TLS certificate trusted by the PICO browser, with a SAN matching the
 workstation address. Choose a token file for password entry or
 `--passwordless` on a private lab network.
 
-For everyday use, copy [startup.example.json](startup.example.json) to
-`~/.config/openarm-runtime/pico.json` and point it at the machine's existing
-files. Relative paths are relative to the startup JSON, not to the working
-directory. Set `host` to the workstation's LAN address for headset access.
-Remove both `collection_profile` and `recording_presets` for teleoperation
-without collection. Keep the private key and token in separate files.
-
-```sh
-uv run openarm-runtime pico-classic --profile ~/.config/openarm-runtime/pico.json
-```
-
-`--profile` replaces the individual startup flags, including global `--config`.
-It can be combined with `--smoke`, which checks imports and the configured IK
-without opening devices. The equivalent individual flags are still available:
+For everyday use, start from [one private deployment file](#one-private-deployment-file).
+The individual flags below are also available:
 
 ```sh
 umask 077
@@ -65,18 +53,19 @@ uv run openarm-runtime --config /path/to/classic.json pico-classic \
 
 ### One private deployment file
 
-`--profile` also accepts an `openarm.pico-deployment/1` JSON with the complete
-configuration for one workstation and robot. Its fields are:
+Use one `openarm.deployment/1` JSON for the workstation and robot. Pass it
+with `--profile` instead of individual flags. Its fields are:
 
 - `config`: the contents of Classic JSON, with the `gravity` paths omitted.
 - `gravity_profiles`: left/right keys with the contents of each arm's gravity
   JSON. `ik_profile` contains the left/right IK definitions.
 - `collection_profile`: recording settings, with an inline `cameras` array
   instead of `video_profile`. `recording_presets` contains the task map.
-- `tls`: `cert` and `key` as PEM strings and `token` as the token string
-  (omit the token only when `passwordless` is `true`).
-- `runtime_python`: the interpreter path used by `launch.py`. `host`, `port`,
-  and `allow_unreadable_mode` have the same meaning as in the startup JSON.
+- `pico`: the listener's `host` and optional `port`, plus `tls` with `cert`
+  and `key` as PEM strings and `token` as the token string (omit the token only
+  when `pico.passwordless` is `true`).
+- `runtime_python`: the interpreter path used by `launch.py`.
+  `allow_unreadable_mode` is an optional hardware commissioning override.
 
 Keep this file private (`chmod 600`), outside Git. Model assets such as URDFs
 and the Python environment are referenced by path; they are not copied into
@@ -85,7 +74,7 @@ the private file over an authenticated channel. The CA signing key is not
 needed at runtime. Use `--smoke` to validate without opening devices.
 
 ```sh
-python3 examples/pico-classic/launch.py /path/to/workstation.pico.json
+python3 examples/pico-classic/launch.py deployment.local.json
 ```
 
 The cameras are optional. Use `--left-wrist-camera` and `--right-wrist-camera`
