@@ -353,18 +353,19 @@ def follow(session, profile, chain, *, open_arm=classic_right, side="right", vel
                 time.sleep(delay)
 
 
-def calibrated_home_session(profile, *, allow_unreadable_mode):
+def calibrated_home_session(profile, *, allow_unreadable_mode, destinations=None):
     from openarm_policy.calibrated_home import CalibratedZeroReturn
     from openarm_policy.robots import ClassicRobot
     from openarm_policy.session import PolicySession, SessionConfig
 
-    for side in SIDES:
+    stage = CalibratedZeroReturn(destinations or {side: dict.fromkeys(range(1, 9), 0.) for side in SIDES})
+    for side in stage.sides:
         profile.make_gravity(side, required=True)
     config = SessionConfig(control_hz=profile.rate_hz)
-    robot = ClassicRobot(profile, SIDES, watchdog_s=config.command_timeout_s,
+    robot = ClassicRobot(profile, stage.sides, watchdog_s=config.command_timeout_s,
                          record=record, allow_unreadable_mode=allow_unreadable_mode,
                          cancelled=lambda: session.cancel.is_set())
-    session = PolicySession(robot, None, config=config, return_home=CalibratedZeroReturn())
+    session = PolicySession(robot, None, config=config, return_home=stage)
     return session
 
 
@@ -519,15 +520,25 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                 if first.data != CONTROL_START and first.data.split("/", 1)[0] == "start":
                     await socket.send_json({"error": "此页面已更新，请刷新后继续。"})
                     return socket
-                if first.data not in (CONTROL_START, "home"):
+                waiting = first.data.startswith("wait/")
+                if first.data not in (CONTROL_START, "home") and not waiting:
                     return socket
-                if first.data == "home":
-                    if not home_available:
+                if first.data == "home" or waiting:
+                    if not waiting and not home_available:
                         await socket.send_json({"error": "Calibrated zero requires both arms"})
                         return socket
+                    options = {}
+                    if waiting:
+                        key = first.data.removeprefix("wait/")
+                        preset = recorder.presets.get(key, {}) if recorder and profile is not None else {}
+                        pose = preset.get("waiting_pose_rad")
+                        if not pose or recorder.collection.status_snapshot()["episode_id"]:
+                            await socket.send_json({"error": "没有可用的等待位，或上一条录像尚未结束和验收"})
+                            return socket
+                        options["destinations"] = {side: dict(enumerate(q, 1)) for side, q in pose.items()}
                     active_socket = socket
                     try:
-                        session = calibrated_home_session(profile, allow_unreadable_mode=allow_unreadable_mode)
+                        session = calibrated_home_session(profile, allow_unreadable_mode=allow_unreadable_mode, **options)
                         await return_home(socket, session)
                     except Exception as exc:
                         LOG.exception("PICO calibrated return failed")

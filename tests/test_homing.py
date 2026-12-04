@@ -11,6 +11,26 @@ def states(position=0, velocity=0):
 
 
 class HomingTests(unittest.TestCase):
+    def test_configured_pose_moves_and_checks_gripper(self):
+        destination = dict.fromkeys(range(1, 9), 0.)
+        destination[4] = .1
+        home = HomeCoordinator(("left",), {"left": destination})
+        origin = dict.fromkeys(range(1, 9), 0.)
+        origin[8] = .2
+        home.request()
+        home.step("left", origin, states(), 0.)
+        halfway = home.step("left", origin, states(), home.duration / 2)
+        self.assertAlmostEqual(halfway[4], .05)
+        self.assertAlmostEqual(halfway[8], .1)
+        feedback = {joint: SimpleNamespace(position=q, velocity=0) for joint, q in destination.items()}
+        feedback[8].position = .2
+        home.step("left", destination, feedback, home.duration + 1.)
+        self.assertFalse(home.settled(home.duration + 1.))
+        feedback[8].position = 0.
+        home.step("left", destination, feedback, home.duration + 2.)
+        home.step("left", destination, feedback, home.duration + 2.6)
+        self.assertTrue(home.settled(home.duration + 2.6))
+
     def test_synchronized_bounded_trajectory_preserves_grippers(self):
         home = HomeCoordinator(("left", "right"))
         home.request()

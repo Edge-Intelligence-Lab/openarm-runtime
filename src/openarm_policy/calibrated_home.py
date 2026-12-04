@@ -7,17 +7,17 @@ from .preparation import PreparationStep
 
 
 class CalibratedZeroReturn:
-    """Reuse the established home controller, not another pose/IK configuration.
+    """Reuse the established home controller for zero or an explicit pose.
 
-    Calibration lives in the motor encoders. Only J1..J7 return to zero; each
-    gripper holds its entry position. This joint route is not collision planning.
+    Without explicit destinations, only J1..J7 return to zero and each gripper
+    holds its entry position. This joint route is not collision planning.
     """
-    def __init__(self):
+    def __init__(self, destinations=None):
         self.spec = None
         self.started = False
         self.commands = {}
-        self.sides = ('left', 'right')
-        self.home = HomeCoordinator(self.sides)
+        self.sides = tuple(side for side in ('left', 'right') if destinations is None or side in destinations)
+        self.home = HomeCoordinator(self.sides, destinations)
         # Operator-approved web return speed; do not change teleoperation's
         # existing HomeCoordinator default or its arrival/stop protections.
         self.home.speed_deg_s = 10.
@@ -27,26 +27,32 @@ class CalibratedZeroReturn:
             tolerance_deg=self.home.tolerance_deg, settle_s=self.home.settle_s,
             settle_timeout_s=self.home.settle_timeout_s,
             collision_scope='joint_return_not_obstacle_planning')
+        if destinations is not None:
+            self.metadata.update(kind='configured_joint_return', destination=destinations, gripper='configured')
 
     def bind(self, robot, context):
         expected = tuple(f'{side}.joint{i}' if i < 8 else f'{side}.gripper_motor'
                          for side in self.sides for i in range(1, 9))
         self.spec = robot.spec
         if self.spec.kind != POSITION or self.spec.names != expected:
-            raise ValueError('Calibrated zero return requires both arms in left/right joint order')
+            raise ValueError('Joint return requires matching arm order')
         if not finite(context.control_hz) or not 20 <= context.control_hz <= 200:
             raise ValueError('Calibrated zero return requires 20..200Hz control')
         # Validate the calibrated arm target before any hardware startup.
-        for grip in (0, 1):
-            self.spec.validate(tuple((self.spec.lower if grip == 0 else self.spec.upper)[i]
-                                     if i % 8 == 7 else 0. for i in range(16)))
+        if self.home.destinations:
+            self.spec.validate(tuple(self.home.destinations[side][mid]
+                                     for side in self.sides for mid in range(1, 9)))
+        else:
+            for grip in (0, 1):
+                self.spec.validate(tuple((self.spec.lower if grip == 0 else self.spec.upper)[i]
+                                         if i % 8 == 7 else 0. for i in range(len(expected))))
 
     def measured(self, observation):
         states = {}
         for side in self.sides:
             history = observation.streams.get('robot/'+side, ())
             if not history or not history[-1].valid or history[-1].error:
-                raise RuntimeError('Both arms require valid return feedback')
+                raise RuntimeError('Returning arms require valid feedback')
             sample = history[-1]
             if (not finite(sample.received_at) or
                     not 0 <= observation.captured_at-sample.received_at <= .15):
@@ -97,6 +103,6 @@ class CalibratedZeroReturn:
         self.spec.validate(values)
         complete = self.home.settled(observation.captured_at)
         if self.home.phase == 'holding' and not complete:
-            raise RuntimeError('Both arms must remain settled at calibrated zero')
+            raise RuntimeError('Arms must remain settled at the return destination')
         return PreparationStep(values, 'calibrated_bimanual_zero', self.home.progress, complete,
                                dict(phase=self.home.phase, sides=list(self.sides)))

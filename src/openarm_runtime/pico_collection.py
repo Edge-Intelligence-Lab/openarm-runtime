@@ -4,6 +4,9 @@ import asyncio
 from hmac import compare_digest
 from importlib.resources import files
 import json
+import math
+
+from .joints import JOINT_LIMITS
 
 
 class PicoCollection:
@@ -57,6 +60,7 @@ class PicoCollection:
         self.collection.start(preset["task"], streams=preset["streams"], context={
             "preset": key, "sides": sides,
             "joint_order": [f"{side}/j{i}" for side in sides for i in range(1, 9)],
+            **({"waiting_pose_rad": preset["waiting_pose_rad"]} if "waiting_pose_rad" in preset else {}),
         })
         with self.collection.lock:
             if generations != [self.generations[side] for side in sides] and self.collection.episode is not None:
@@ -173,7 +177,9 @@ def validate_presets(presets, available):
         raise ValueError("Recording presets must be a JSON object")
     result = {}
     for key, preset in presets.items():
-        if not key.strip() or len(key) > 100 or not isinstance(preset, dict) or set(preset) != {"task", "streams"}:
+        required = {"task", "streams"}
+        if (not key.strip() or len(key) > 100 or not isinstance(preset, dict)
+                or not required <= preset.keys() or preset.keys() - required - {"waiting_pose_rad"}):
             raise ValueError(f"Invalid recording preset: {key}")
         task = text(preset, "task", 200)
         streams = preset["streams"]
@@ -183,6 +189,17 @@ def validate_presets(presets, available):
                 or not any(name.startswith("robot/") for name in streams)):
             raise ValueError(f"Preset {key} requires configured, unique streams and at least one arm: {streams}")
         result[key] = {"task": task, "streams": streams}
+        if "waiting_pose_rad" in preset:
+            pose = preset["waiting_pose_rad"]
+            arms = {name.split("/")[1] for name in streams if name.startswith("robot/")}
+            if not isinstance(pose, dict) or pose.keys() != arms:
+                raise ValueError(f"Preset {key}: waiting pose must cover the recorded arms")
+            for side, joints in pose.items():
+                if (not isinstance(joints, list) or len(joints) != 8
+                        or any(type(q) not in (int, float) or not math.radians(lo) <= q <= math.radians(hi)
+                               for q, (lo, hi) in zip(joints, JOINT_LIMITS[side]))):
+                    raise ValueError(f"Preset {key}: {side} waiting pose must contain eight bounded motor angles in radians")
+            result[key]["waiting_pose_rad"] = pose
     return result
 
 

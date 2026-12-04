@@ -86,6 +86,7 @@
           <span>左 X / 右 A · 开始或结束</span>
         </p>
         <div class="record-actions">
+          <button id="waiting" hidden>前往等待位</button>
           <button id="start" class="primary">开始录制</button>
           <button id="finish" hidden>结束录制</button>
           <p id="message" class="muted" role="status"></p>
@@ -157,6 +158,7 @@ function render() {
   get("health").hidden = !preset;
   get("health").dataset.tone = ready ? "ok" : "";
   get("preset").disabled = active || reviewing || busy;
+  get("waiting").hidden = !preset?.waiting_pose_rad || active || reviewing;
   get("selected-streams").hidden = !selected.length;
   get("xr-tip").hidden = !preset || active || reviewing;
   get("start").hidden = active || reviewing || !preset;
@@ -192,7 +194,9 @@ function render() {
     return row;
   }));
   parent.postMessage({recordingState: {
-    selected: Boolean(preset), start: ready && !active && !reviewing && !busy,
+    selected: Boolean(preset), presetKey: get("preset").value, canWait: !get("waiting").hidden,
+    canAccept: state === "review", reviewReady: reviewing && !busy, episode: status?.episode_id,
+    start: ready && !active && !reviewing && !busy,
     finish: state === "recording" && !busy, active, reviewing,
     duration: status?.duration_s ?? 0, task: preset?.task || ""
   }}, location.origin);
@@ -246,6 +250,7 @@ async function connect(token) {
 }
 
 get("login").onsubmit = event => { event.preventDefault(); connect(get("token").value); };
+get("waiting").onclick = () => parent.postMessage({moveToWaiting: true}, location.origin);
 get("start").onclick = () => command("start", {preset: get("preset").value});
 get("finish").onclick = () => command("finish");
 get("save").onclick = () => command("review", {accepted: true, outcome: get("outcome").value, note: get("note").value});
@@ -289,6 +294,15 @@ addEventListener("message", event => {
   if (event.data?.recordingToggle === true) {
     if (!get("finish").hidden && !get("finish").disabled) get("finish").click();
     else if (!get("start").hidden && !get("start").disabled) get("start").click();
+  }
+  const review = event.data?.recordingReview;
+  if (review && status?.episode_id === review.episode && !busy
+      && ["review", "incomplete"].includes(status.state)) {
+    if (review.outcome === "discard") {
+      command("review", {accepted: false, outcome: "interrupted"});
+    } else if (status.state === "review" && ["success", "failure"].includes(review.outcome)) {
+      command("review", {accepted: true, outcome: review.outcome});
+    }
   }
 });
 </script>

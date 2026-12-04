@@ -1,7 +1,8 @@
-"""Synchronized, bounded return of J1..J7 to calibrated motor zero.
+"""Synchronized, bounded return to calibrated zero or configured joint positions.
 
 No transport or firmware zero writes. Each CAN worker keeps servicing its own
-bus while waiting for its peer, and the gripper's current command is preserved.
+bus while waiting for its peer. Without an explicit destination the gripper
+command is preserved.
 """
 import math
 import threading
@@ -13,8 +14,9 @@ class HomeCoordinator:
     settle_s = .5
     settle_timeout_s = 8.0
 
-    def __init__(self, sides):
+    def __init__(self, sides, destinations=None):
         self.sides = tuple(sides)
+        self.destinations = destinations or {}
         self.lock = threading.RLock()
         self.phase = "following"
         self.epoch = 0
@@ -49,9 +51,11 @@ class HomeCoordinator:
             self.feedback[side], self.updated_at[side] = states, now
             if self.phase == "collecting":
                 self.origins.setdefault(side, dict(commanded))
-                self.targets[side] = {mid: (commanded[8] if mid == 8 else 0.) for mid in range(1, 9)}
+                default = {mid: (commanded[8] if mid == 8 else 0.) for mid in range(1, 9)}
+                self.targets[side] = self.destinations.get(side, default)
                 if len(self.origins) == len(self.sides):
-                    distance = max(abs(q[mid]) for q in self.origins.values() for mid in range(1, 8))
+                    distance = max(abs(q[mid] - self.targets[arm][mid])
+                                   for arm, q in self.origins.items() for mid in range(1, 9))
                     # Cubic smoothstep has peak normalized derivative 1.5.
                     self.duration = max(1., 1.5 * distance / math.radians(self.speed_deg_s))
                     self.started = now
@@ -60,12 +64,11 @@ class HomeCoordinator:
             u = min(1., max(0., (now - self.started) / self.duration))
             self.progress = u
             blend = u * u * (3 - 2 * u)
-            targets = {mid: self.origins[side][mid] * (1 - blend) if mid < 8 else self.targets[side][8]
+            targets = {mid: self.origins[side][mid] + blend * (self.targets[side][mid] - self.origins[side][mid])
                        for mid in range(1, 9)}
             if u == 1. and self.phase != "holding":
                 self.phase = "settling"
-                good = all(abs(states[mid].position) <= math.radians(self.tolerance_deg)
-                           and abs(states[mid].velocity) <= .1 for mid in range(1, 8))
+                good = self.at_destination(side, states)
                 if good:
                     self.since.setdefault(side, now)
                 else:
@@ -76,12 +79,16 @@ class HomeCoordinator:
                     raise RuntimeError("回零未收敛：请检查姿态、负载及跟踪误差")
             return targets
 
+    def at_destination(self, side, states):
+        joints = range(1, 9 if side in self.destinations else 8)
+        return all(abs(states[mid].position - self.targets[side][mid]) <= math.radians(self.tolerance_deg)
+                   and abs(states[mid].velocity) <= .1 for mid in joints)
+
     def settled(self, now):
         with self.lock:
             return self.phase == "holding" and all(
                 side in self.feedback and 0 <= now - self.updated_at[side] <= .25
-                and all(abs(self.feedback[side][mid].position) <= math.radians(self.tolerance_deg)
-                        and abs(self.feedback[side][mid].velocity) <= .1 for mid in range(1, 8))
+                and self.at_destination(side, self.feedback[side])
                 for side in self.sides)
 
 

@@ -105,9 +105,9 @@ the server detects a newer control page it reloads in the same tab.
 
 On a dual-arm page, exit WebXR and select **双臂回零** to return both arms
 to their calibrated motor zeros. This uses the
-[existing coordinated return](../../docs/natural-hanging-return.md), preserving
-each gripper's entry position during motion and disabling both arms afterward.
-Use **停止** to cancel. Confirm the return path is clear before starting.
+[existing coordinated return](../../docs/natural-hanging-return.md), targeting
+calibrated motor zero for J1–J8, then disabling the arms. Use **停止** to cancel.
+Empty the grippers and confirm the return path is clear before starting.
 
 ## Record demonstrations in PICO
 
@@ -130,10 +130,17 @@ arms can be controlled or which cameras can be previewed. No operator name is sa
 - **PICO:** open `/`. Leave **示范录制** collapsed for normal teleoperation. To
   record, expand it and select a preset before entering immersive mode. With
   both grips and triggers released, press left **X** or right **A** to start or
-  finish recording. A badge shows progress. Review the finished episode in
-  the same page's **示范录制** panel after leaving immersive mode. End the
-  recording before leaving immersive mode. Losing control of an arm included
-  in an open recording invalidates that episode.
+  finish recording. In the review badge, **Y/B** cycles the outcomes and **X/A**
+  confirms the shown choice. Hold **Y/B** to leave immersive mode when not
+  recording, or use the headset's system exit. The same page also allows review
+  outside immersive mode. Ending the control session mid-recording invalidates
+  that episode.
+
+To enable **前往等待位** before entering immersive mode, set `waiting_pose_rad`
+in the task preset: map each recorded arm (`left` or `right`) to eight verified
+motor angles (J1–J8, radians). The button uses a bounded joint move and disables
+the arms after arrival; it does not run a model or start an episode. This is
+a joint-space move, so check clearance along its path.
 
 The recorder saves validated arm exchanges and configured sensor streams
 through the [existing raw collection format](../../docs/collection.md).
