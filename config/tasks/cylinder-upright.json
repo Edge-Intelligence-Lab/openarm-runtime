@@ -1,6 +1,6 @@
 {
     "task": "圆柱扶正",
-    "streams": ["robot/left", "camera/left", "camera/head"],
+    "streams": ["robot/left", "camera/left", "camera/head", "tactile/left_pad_1", "tactile/left_pad_2"],
     "waiting_pose_rad": {
       "left": [-0.5128588095076889, -0.8491351513403488, 0.836456612877252, 1.654369566164899, 0.5593276566158097, -0.5839514506402552, -1.4408055174881793, 0.7854]
     },
