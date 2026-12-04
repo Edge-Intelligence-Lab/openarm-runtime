@@ -5,6 +5,8 @@ import math
 
 from .cartesian import vector
 
+DEFAULT_RETURN_VELOCITY = math.radians(10)
+
 
 class NoTableRoute(ValueError):
     pass
@@ -21,13 +23,18 @@ class TableReturn:
 
 
 def validate_table(table):
-    if not isinstance(table, dict) or set(table) != {"center_m", "half_size_m", "tool_length_m"}:
+    required = {"center_m", "half_size_m", "tool_length_m"}
+    if not isinstance(table, dict) or not required <= table.keys() or table.keys() - required - {"velocity_rad_s"}:
         raise ValueError("Table return requires center_m, half_size_m and tool_length_m")
     vector(table["center_m"], 3, "table center")
     vector(table["half_size_m"], 3, "table half size", positive=True)
     length = vector([table["tool_length_m"]], 1, "tool length", positive=True)[0]
     if length > .3:
         raise ValueError("Table return tool length exceeds 0.3 m")
+    speed = vector([table.get("velocity_rad_s", DEFAULT_RETURN_VELOCITY)], 1,
+                   "table return velocity", positive=True)[0]
+    if speed > .30:
+        raise ValueError("Table return velocity exceeds 0.30 rad/s")
     return table
 
 

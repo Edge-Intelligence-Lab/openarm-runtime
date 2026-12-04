@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 from .config import Profile
 from .joints import JOINT_LIMITS
-from .table_return import NoTableRoute, TableReturn, plan_table_return
+from .table_return import DEFAULT_RETURN_VELOCITY, NoTableRoute, TableReturn, plan_table_return
 
 LOG = logging.getLogger(__name__)
 INPUT_TIMEOUT = 0.25
@@ -331,7 +331,8 @@ def planned_return_stage(request, session, arm, chain, bounds, period):
                   for index, joints in enumerate(path)]
         if request.gripper is not None:
             points.append(dict(name="waiting_gripper", joints_rad=request.goal, gripper_rad=request.gripper))
-        return FixedJointPreparation(request.side, points, velocity_rad_s=math.radians(10),
+        speed = request.table.get("velocity_rad_s", DEFAULT_RETURN_VELOCITY)
+        return FixedJointPreparation(request.side, points, velocity_rad_s=speed,
                                      settle_tolerance_rad=math.radians(3),
                                      continuous_prefix=len(path) if smooth else 0)
 
