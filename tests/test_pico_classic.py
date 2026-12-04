@@ -1,6 +1,7 @@
 """Offline PICO session protocol tests; never open CAN or camera devices."""
 
 import asyncio
+from argparse import ArgumentParser
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -15,11 +16,37 @@ try:
 except ImportError:
     TestClient = None
 
-from openarm_runtime.pico_classic import CONTROL_START, RECONNECT_CODE, InputSession, application, classic_right, tracking_target
+from openarm_runtime.pico_classic import (
+    CONTROL_START, RECONNECT_CODE, InputSession, application, classic_right, configure,
+    startup_options, tracking_target,
+)
 from openarm_simulation.pico import xr_to_robot
 
 TOKEN = "offline-test-token-at-least-24"
 POSE = json.dumps({"pose": [0, 0, 0, 0, 0, 0, 1], "grip": False, "trigger": False, "joystick_y": 0})
+
+
+class StartupProfileTests(unittest.TestCase):
+    def test_paths_resolve_relative_to_profile_and_flags_still_work(self):
+        parser = ArgumentParser()
+        parser.add_argument("--config", type=Path)
+        configure(parser)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "pico.json"
+            path.write_text(json.dumps({"ik_profile": "sub/ik.json", "config": "classic.json",
+                                        "host": "localhost", "passwordless": True}))
+            options = startup_options(parser.parse_args(["--profile", str(path), "--smoke"]))
+            self.assertEqual(options.ik_profile, path.parent / "sub/ik.json")
+            self.assertEqual(options.config, path.parent / "classic.json")
+            self.assertEqual((options.host, options.port), ("localhost", 8443))
+            self.assertTrue(options.smoke)
+            with self.assertRaisesRegex(ValueError, "cannot be combined"):
+                startup_options(parser.parse_args(["--profile", str(path), "--port", "8843"]))
+            path.write_text(json.dumps({"token_file": "token", "passwordless": True}))
+            with self.assertRaisesRegex(ValueError, "not both"):
+                startup_options(parser.parse_args(["--profile", str(path)]))
+        options = startup_options(parser.parse_args(["--config", "classic.json", "--port", "8843"]))
+        self.assertEqual((options.config, options.host, options.port), (Path("classic.json"), "127.0.0.1", 8843))
 
 
 class ClassicAdapterTests(unittest.TestCase):

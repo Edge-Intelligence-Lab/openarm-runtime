@@ -1,6 +1,7 @@
 """Optional HTTPS WebXR entry point for Classic arms."""
 
 import asyncio
+from argparse import Namespace
 from contextlib import contextmanager, suppress
 from functools import partial
 from hashlib import sha256
@@ -652,6 +653,7 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
 
 
 def configure(parser):
+    parser.add_argument("--profile", type=Path, help="PICO startup JSON profile")
     parser.add_argument("--ik-profile", type=Path)
     parser.add_argument("--cert", type=Path)
     parser.add_argument("--key", type=Path)
@@ -668,15 +670,52 @@ def configure(parser):
                         help="Own acquisition devices and enable the laptop console at /record")
     parser.add_argument("--recording-presets", type=Path,
                         help="JSON file defining named tasks and the streams to save")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8443)
+    parser.add_argument("--host")
+    parser.add_argument("--port", type=int)
     parser.add_argument("--smoke", action="store_true", help="Check installation without opening devices")
+
+
+def startup_options(args):
+    paths = ("config", "ik_profile", "cert", "key", "token_file", "collection_profile", "recording_presets")
+    switches = ("passwordless", "allow_unreadable_mode")
+    strings = ("host", "camera", "left_wrist_camera", "right_wrist_camera")
+    options = (*paths, *switches, *strings, "port")
+    values = vars(args).copy()
+    if args.profile is not None:
+        if any(values.get(name) is not None for name in (*paths, *strings, "port")) or any(
+                values.get(name) for name in switches):
+            raise ValueError("--profile cannot be combined with individual startup options")
+        path = args.profile.expanduser().resolve()
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("PICO startup profile must be a JSON object")
+        if unknown := data.keys() - set(options):
+            raise ValueError(f"Unknown PICO startup options: {', '.join(sorted(unknown))}")
+        for name, value in data.items():
+            if name in paths or name in strings:
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"{name} must be a non-empty string")
+                if name in paths:
+                    value = (path.parent / Path(value).expanduser()).resolve()
+            elif name in switches and type(value) is not bool:
+                raise ValueError(f"{name} must be a JSON boolean")
+            values[name] = value
+    if values["host"] is None:
+        values["host"] = "127.0.0.1"
+    if values["port"] is None:
+        values["port"] = 8443
+    if type(values["port"]) is not int or not 1 <= values["port"] <= 65535:
+        raise ValueError("port must be an integer between 1 and 65535")
+    if values["token_file"] and values["passwordless"]:
+        raise ValueError("Choose token_file or passwordless, not both")
+    return Namespace(**values)
 
 
 def launch(args):
     import ssl
     from aiohttp import web
 
+    args = startup_options(args)
     if args.smoke:
         app = application()
         assert any(route.resource.canonical == "/input" for route in app.router.routes())

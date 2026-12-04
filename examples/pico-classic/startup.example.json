@@ -1,0 +1,11 @@
+{
+  "config": "classic.json",
+  "ik_profile": "ik.json",
+  "cert": "server.crt",
+  "key": "server.key",
+  "token_file": "session-token",
+  "host": "127.0.0.1",
+  "port": 8443,
+  "collection_profile": "collection.json",
+  "recording_presets": "recording-presets.json"
+}

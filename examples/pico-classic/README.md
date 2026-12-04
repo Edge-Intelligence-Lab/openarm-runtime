@@ -37,6 +37,21 @@ Use a TLS certificate trusted by the PICO browser, with a SAN matching the
 workstation address. Choose a token file for password entry or
 `--passwordless` on a private lab network.
 
+For everyday use, copy [startup.example.json](startup.example.json) to
+`~/.config/openarm-runtime/pico.json` and point it at the machine's existing
+files. Relative paths are relative to the startup JSON, not to the working
+directory. Set `host` to the workstation's LAN address for headset access.
+Remove both `collection_profile` and `recording_presets` for teleoperation
+without collection. Keep the private key and token in separate files.
+
+```sh
+uv run openarm-runtime pico-classic --profile ~/.config/openarm-runtime/pico.json
+```
+
+`--profile` replaces the individual startup flags, including global `--config`.
+It can be combined with `--smoke`, which checks imports and the configured IK
+without opening devices. The equivalent individual flags are still available:
+
 ```sh
 umask 077
 python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > /path/to/session-token
