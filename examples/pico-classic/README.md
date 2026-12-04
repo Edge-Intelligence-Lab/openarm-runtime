@@ -136,11 +136,15 @@ arms can be controlled or which cameras can be previewed. No operator name is sa
   outside immersive mode. Ending the control session mid-recording invalidates
   that episode.
 
-To enable **前往等待位** before entering immersive mode, set `waiting_pose_rad`
-in the task preset: map each recorded arm (`left` or `right`) to eight verified
-motor angles (J1–J8, radians). The button uses a bounded joint move and disables
-the arms after arrival; it does not run a model or start an episode. This is
-a joint-space move, so check clearance along its path.
+For a preset with `waiting_pose_rad` and `waiting_route`, the headset shows
+**前往等待位** before manual following begins. Point at the button and press the
+trigger with the side grips released. The route specifies a start region
+(`start_reference_rad`, `start_tolerance_rad`) and ordered joint `waypoints`.
+The arm settles at each waypoint before moving on, then reaches the target
+and sets the gripper opening. It refuses an out-of-region starting pose.
+This is a fixed joint route, not collision planning; confirm clearance.
+After arrival, the headset connects to manual following. The same point-and-click
+controls work for starting, ending, and reviewing a recording.
 
 The recorder saves validated arm exchanges and configured sensor streams
 through the [existing raw collection format](../../docs/collection.md).

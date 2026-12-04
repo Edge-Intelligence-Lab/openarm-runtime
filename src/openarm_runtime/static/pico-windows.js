@@ -84,6 +84,54 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
       center: null, nextUpload: 0, hasFrame: false};
   });
   let badge;
+  const triggerDown = new Map();
+  let hoveredAction = -1;
+
+  function badgePose(viewer) {
+    const matrix = viewer.transform.matrix;
+    const up = axis(matrix, 4);
+    const normal = axis(matrix, 8);
+    return {right: axis(matrix, 0), up, normal,
+            center: add(add(axis(matrix, 12), mul(normal, -1.2)), mul(up, .32))};
+  }
+
+  function clickActions(viewer, frame, space, hands, actions) {
+    hoveredAction = -1;
+    let chosen;
+    const present = new Set(hands);
+    for (const hand of triggerDown.keys()) {
+      if (!viewer || !present.has(hand)) triggerDown.delete(hand);
+    }
+    if (!viewer) return false;
+    const {center, right, up, normal} = badgePose(viewer);
+    const neutral = !hands.some(hand => hand.gamepad.buttons[1]?.pressed);
+    for (const hand of hands) {
+      const down = Boolean(hand.gamepad.buttons[0]?.pressed);
+      const pressed = triggerDown.get(hand) === false && down;
+      triggerDown.set(hand, down);
+      if (!actions.length || !neutral) continue;
+      const pose = frame.getPose(hand.targetRaySpace, space);
+      if (!pose || pose.emulatedPosition) continue;
+      const matrix = pose.transform.matrix;
+      const origin = axis(matrix, 12);
+      const direction = mul(axis(matrix, 8), -1);
+      const alignment = dot(direction, normal);
+      if (Math.abs(alignment) < 1e-5) continue;
+      const distance = dot(sub(center, origin), normal) / alignment;
+      if (distance < .12) continue;
+      const offset = sub(add(origin, mul(direction, distance)), center);
+      const x = dot(offset, right) / .58 + .5;
+      const y = .5 - dot(offset, up) / .145;
+      if (x >= 0 && x < 1 && y >= .53 && y <= .96) {
+        const index = Math.floor(x * actions.length);
+        hoveredAction = index;
+        if (pressed && !chosen) chosen = actions[index][1];
+      }
+    }
+    if (!chosen) return false;
+    chosen();
+    return true;
+  }
 
   let right, up, normal;
   let visible = initiallyVisible;
@@ -157,8 +205,10 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
     return editing;
   }
 
-  function updateBadge(text, recording, keys) {
-    if (!text || (badge?.text === text && badge.recording === recording && badge.keys === keys)) return;
+  function updateBadge(text, recording, keys, actions) {
+    const actionKey = JSON.stringify(actions.map(([label]) => label));
+    if (!text || (badge?.text === text && badge.recording === recording && badge.keys === keys
+        && badge.actionKey === actionKey && badge.hovered === hoveredAction)) return;
     if (!badge) {
       const canvas = document.createElement("canvas");
       canvas.width = 768;
@@ -173,6 +223,7 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
       badge = {canvas, context, texture};
     }
     const {canvas, context, texture} = badge;
+    canvas.height = actions.length ? 192 : 96;
     context.fillStyle = recording ? "#572729" : "#192127";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.fillStyle = recording ? "#ffd1cc" : "#dcfff6";
@@ -192,16 +243,25 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
       }
     }
     context.font = "37px sans-serif";
-    context.fillText(text, canvas.width / 2 + (keys ? 53 : 0), canvas.height / 2,
+    context.fillText(text, canvas.width / 2 + (keys ? 53 : 0), 48,
                      canvas.width - (keys ? 135 : 30));
+    actions.forEach(([label], index) => {
+      const width = canvas.width / actions.length;
+      context.fillStyle = index === hoveredAction ? "#8be2d2" : "#30474d";
+      context.fillRect(index * width + 4, 102, width - 8, 82);
+      context.fillStyle = index === hoveredAction ? "#102b24" : "#dcfff6";
+      context.fillText(label, (index + .5) * width, 143, width - 20);
+    });
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
     badge.text = text;
     badge.recording = recording;
     badge.keys = keys;
+    badge.actionKey = actionKey;
+    badge.hovered = hoveredAction;
   }
 
-  function render(viewer, now, badgeText = "", recording = false, keys = "") {
+  function render(viewer, now, badgeText = "", recording = false, keys = "", actions = []) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -218,11 +278,8 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
         if (error.name !== "InvalidStateError") throw error;
       }
     }
-    updateBadge(badgeText, recording, keys);
-    const matrix = viewer.transform.matrix;
-    const badgeRight = axis(matrix, 0);
-    const badgeUp = axis(matrix, 4);
-    const badgeCenter = add(add(axis(matrix, 12), mul(axis(matrix, 8), -1.2)), mul(badgeUp, .32));
+    updateBadge(badgeText, recording, keys, actions);
+    const badgeView = badgePose(viewer);
     for (const view of viewer.views) {
       const viewport = layer.getViewport(view);
       gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
@@ -239,9 +296,9 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
       }
       if (badgeText && badge) {
         gl.bindTexture(gl.TEXTURE_2D, badge.texture);
-        gl.uniform3fv(uniforms.center, badgeCenter);
-        gl.uniform3fv(uniforms.right, mul(badgeRight, .58));
-        gl.uniform3fv(uniforms.up, mul(badgeUp, .0725));
+        gl.uniform3fv(uniforms.center, badgeView.center);
+        gl.uniform3fv(uniforms.right, mul(badgeView.right, .58));
+        gl.uniform3fv(uniforms.up, mul(badgeView.up, actions.length ? .145 : .0725));
         gl.uniform1i(uniforms.selected, 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
@@ -252,5 +309,5 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
     right = null;
     selected = drag = null;
   }
-  return {update, render, reset};
+  return {update, render, reset, clickActions};
 }

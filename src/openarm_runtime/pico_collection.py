@@ -179,7 +179,7 @@ def validate_presets(presets, available):
     for key, preset in presets.items():
         required = {"task", "streams"}
         if (not key.strip() or len(key) > 100 or not isinstance(preset, dict)
-                or not required <= preset.keys() or preset.keys() - required - {"waiting_pose_rad"}):
+                or not required <= preset.keys() or preset.keys() - required - {"waiting_pose_rad", "waiting_route"}):
             raise ValueError(f"Invalid recording preset: {key}")
         task = text(preset, "task", 200)
         streams = preset["streams"]
@@ -200,7 +200,31 @@ def validate_presets(presets, available):
                                for q, (lo, hi) in zip(joints, JOINT_LIMITS[side]))):
                     raise ValueError(f"Preset {key}: {side} waiting pose must contain eight bounded motor angles in radians")
             result[key]["waiting_pose_rad"] = pose
+        if "waiting_route" in preset:
+            waiting_stage(preset)
+            result[key]["waiting_route"] = preset["waiting_route"]
     return result
+
+
+def waiting_stage(preset):
+    from openarm_policy.preparation import FixedJointPreparation
+
+    pose = preset.get("waiting_pose_rad", {})
+    route = preset.get("waiting_route")
+    if (len(pose) != 1 or not isinstance(route, dict)
+            or route.keys() != {"start_reference_rad", "start_tolerance_rad", "waypoints"}
+            or route["start_reference_rad"] is None
+            or not isinstance(route["waypoints"], list) or not route["waypoints"]):
+        raise ValueError("Waiting position requires a fixed single-arm route and a start region")
+    side, joints = next(iter(pose.items()))
+    intermediates = route["waypoints"]
+    stage = FixedJointPreparation(
+        side, [*intermediates, {"name": "task_ready", "joints_rad": joints[:7]},
+               {"name": "ready_gripper", "joints_rad": joints[:7], "gripper_rad": joints[7]}],
+        start_reference_rad=route["start_reference_rad"], start_tolerance_rad=route["start_tolerance_rad"],
+        velocity_rad_s=.15, gripper_velocity_rad_s=.15,
+    )
+    return stage
 
 
 def text(data, key, limit):

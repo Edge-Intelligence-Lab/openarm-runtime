@@ -172,9 +172,6 @@ addEventListener("message", event => {
     recordingFrame.style.height = `${Math.min(1600, Math.max(72, event.data.recordingHeight))}px`;
   }
   if (event.data?.recordingState) recordingState = event.data.recordingState;
-  if (event.data?.moveToWaiting && recordingState?.canWait && !active) {
-    void moveToPose("wait/" + recordingState.presetKey, "等待位");
-  }
 });
 let active = null;
 
@@ -442,7 +439,35 @@ start.onclick = async () => {
         else finish(state, error.message, true);
       }
     }
-    void openControl();
+    const waitingPreset = recordingState?.canWait ? recordingState.presetKey : null;
+    let waitingPhase = waitingPreset ? "pending" : "done";
+    let waitingError = "";
+    if (waitingPreset && cameraVisible) nextCameraAt = performance.now() + 500;
+    if (!waitingPreset) void openControl();
+
+    function goToWaiting() {
+      if (waitingPhase !== "pending") return;
+      waitingPhase = "moving";
+      waitingError = "";
+      const socket = new WebSocket("wss://" + location.host + "/input");
+      state.socket = socket;
+      let arrived = false;
+      socket.onopen = () => socket.send("wait/" + waitingPreset);
+      socket.onmessage = ({data}) => {
+        const reply = JSON.parse(data);
+        if (reply.error) waitingError = reply.error;
+        arrived ||= reply.home === "complete";
+      };
+      socket.onclose = () => {
+        if (active !== state) return;
+        state.socket = null;
+        waitingPhase = arrived ? "done" : "pending";
+        if (arrived) {
+          for (const side of sides) waitForNeutral.add(side);
+          void openControl();
+        } else if (!waitingError) waitingError = "回位已停止";
+      };
+    }
 
     function frame(now, xrFrame) {
       if (active !== state) return;
@@ -471,7 +496,7 @@ start.onclick = async () => {
         } else if (!layoutHand) {
           if (layoutPress && !layoutPress.consumed && controllers.has(layoutPress.hand)) {
             if (recording?.canAccept && recording.reviewReady) reviewIndex = (reviewIndex + 1) % reviewChoices.length;
-            else if (!recording?.reviewing) editRequested = layoutPress.hand;
+            else if (!recording?.reviewing && waitingPhase === "done") editRequested = layoutPress.hand;
           }
           layoutPress = null;
           layoutArmed = true;
@@ -483,19 +508,32 @@ start.onclick = async () => {
           reviewIndex = 0;
         }
         const choice = recording?.canAccept ? reviewChoices[reviewIndex] : "discard";
-        if (viewer && recordPressed && !recordingButton && !layoutHand && !editRequested && neutral) {
+        const post = data => recordingFrame?.contentWindow.postMessage(data, location.origin);
+        const review = outcome => post({recordingReview: {outcome, episode: reviewEpisode}});
+        const actions = waitingPhase === "pending" ? [["前往等待位", goToWaiting], ["退出", () => finish(state, "已退出遥操。")]]
+          : waitingPhase === "moving" ? [["停止回位", () => {
+            if (state.socket?.readyState === WebSocket.OPEN) state.socket.send("stop");
+            else state.socket?.close();
+          }]]
+          : recording?.reviewReady ? (recording.canAccept ? reviewChoices : ["discard"])
+            .map(outcome => [reviewLabels[outcome], () => review(outcome)])
+          : !editing && recording?.finish ? [["结束录制", () => post({recordingToggle: true})]]
+          : !editing && recording?.start ? [["开始录制", () => post({recordingToggle: true})]] : [];
+        const clicked = windows.clickActions(viewer, xrFrame, space, hands, actions);
+        if (active !== state) return;
+        if (!clicked && waitingPhase === "done" && viewer && recordPressed && !recordingButton && !layoutHand && !editRequested && neutral) {
           if (recording?.reviewReady) {
-            recordingFrame.contentWindow.postMessage({recordingReview: {outcome: choice, episode: reviewEpisode}}, location.origin);
+            review(choice);
           } else if (!editing && (recording?.start || recording?.finish)) {
-            recordingFrame.contentWindow.postMessage({recordingToggle: true}, location.origin);
+            post({recordingToggle: true});
           }
         }
         recordingButton = !viewer || !hands.length || recordPressed;
         const paused = editing || Boolean(layoutPress) || Boolean(recording?.reviewing);
-        if (viewer && now >= retryAt) void openControl(true);
-        if (state.socket && now >= socketDeadline) retryControl();
+        if (waitingPhase === "done" && viewer && now >= retryAt) void openControl(true);
+        if (waitingPhase === "done" && state.socket && now >= socketDeadline) retryControl();
         const socket = state.socket;
-        if (socket?.readyState === WebSocket.OPEN && socket.bufferedAmount === 0 && now - last >= 30) {
+        if (waitingPhase === "done" && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount === 0 && now - last >= 30) {
           const samples = Object.fromEntries(sides.map(side => {
             const controller = controllers.get(side);
             const pose = viewer && heading && controller ? xrFrame.getPose(controller.gripSpace, space) : null;
@@ -528,7 +566,11 @@ start.onclick = async () => {
         }
         let badge = armsReady ? "遥操就绪" : "等待手柄";
         let keys = "";
-        if (recording?.reviewing) {
+        if (waitingPhase === "moving") {
+          badge = "正在沿固定路线回位";
+        } else if (waitingPhase === "pending") {
+          badge = waitingError || "确认路径畅通后前往等待位";
+        } else if (recording?.reviewing) {
           badge = recording.reviewReady ? `${reviewLabels[choice]} · Y/B 换项` : "正在验收…";
           if (recording.reviewReady) keys = "XA";
         } else if (editing) {
@@ -540,7 +582,7 @@ start.onclick = async () => {
           else badge = `${recording.task} · 等待就绪`;
           if (recording.start || recording.finish) keys = "XA";
         }
-        windows.render(viewer, now, badge, recording?.active, keys);
+        windows.render(viewer, now, badge, recording?.active, keys, actions);
         session.requestAnimationFrame(frame);
       } catch (error) {
         finish(state, error.message, true);

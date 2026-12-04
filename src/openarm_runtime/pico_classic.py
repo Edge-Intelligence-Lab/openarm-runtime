@@ -353,16 +353,17 @@ def follow(session, profile, chain, *, open_arm=classic_right, side="right", vel
                 time.sleep(delay)
 
 
-def calibrated_home_session(profile, *, allow_unreadable_mode, destinations=None):
+def calibrated_home_session(profile, *, allow_unreadable_mode, route=None):
     from openarm_policy.calibrated_home import CalibratedZeroReturn
     from openarm_policy.robots import ClassicRobot
     from openarm_policy.session import PolicySession, SessionConfig
 
-    stage = CalibratedZeroReturn(destinations or {side: dict.fromkeys(range(1, 9), 0.) for side in SIDES})
-    for side in stage.sides:
+    stage = route or CalibratedZeroReturn({side: dict.fromkeys(range(1, 9), 0.) for side in SIDES})
+    sides = (route.side,) if route else SIDES
+    for side in sides:
         profile.make_gravity(side, required=True)
     config = SessionConfig(control_hz=profile.rate_hz)
-    robot = ClassicRobot(profile, stage.sides, watchdog_s=config.command_timeout_s,
+    robot = ClassicRobot(profile, sides, watchdog_s=config.command_timeout_s,
                          record=record, allow_unreadable_mode=allow_unreadable_mode,
                          cancelled=lambda: session.cancel.is_set())
     session = PolicySession(robot, None, config=config, return_home=stage)
@@ -531,11 +532,12 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                     if waiting:
                         key = first.data.removeprefix("wait/")
                         preset = recorder.presets.get(key, {}) if recorder and profile is not None else {}
-                        pose = preset.get("waiting_pose_rad")
-                        if not pose or recorder.collection.status_snapshot()["episode_id"]:
-                            await socket.send_json({"error": "没有可用的等待位，或上一条录像尚未结束和验收"})
+                        if not preset.get("waiting_route") or recorder.collection.status_snapshot()["episode_id"]:
+                            await socket.send_json({"error": "没有固定等待路线，或上一条录像尚未结束和验收"})
                             return socket
-                        options["destinations"] = {side: dict(enumerate(q, 1)) for side, q in pose.items()}
+                        from .pico_collection import waiting_stage
+
+                        options["route"] = waiting_stage(preset)
                     active_socket = socket
                     try:
                         session = calibrated_home_session(profile, allow_unreadable_mode=allow_unreadable_mode, **options)
