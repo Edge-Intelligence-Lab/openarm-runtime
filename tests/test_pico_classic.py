@@ -229,7 +229,8 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
                 async def status():
                     return await (await client.get("/record/status", headers=headers)).json()
 
-                self.assertEqual((await client.get("/record")).status, 200)
+                self.assertEqual((await client.get("/record")).status, 404)
+                self.assertEqual((await client.get("/record/panel")).status, 200)
                 self.assertEqual((await client.get("/record/status")).status, 403)
                 self.assertEqual((await client.post("/record/start", headers={"Cookie": headers["Cookie"]},
                                                     json={})).status, 403)

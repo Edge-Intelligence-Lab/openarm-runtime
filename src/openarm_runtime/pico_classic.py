@@ -421,8 +421,7 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
     <details id="recording-panel">
       <summary><span>示范录制 <small>按任务预设采集</small></span></summary>
       <div class="recording-body">
-        <iframe title="示范录制" data-src="/record?embedded=1"></iframe>
-        <a href="/record">打开独立录制台 <span aria-hidden="true">↗</span></a>
+        <iframe title="示范录制" data-src="/record/panel"></iframe>
       </div>
     </details>''', 1)
     revision = sha256((page + "\0" + camera_script).encode()).hexdigest()[:16]
@@ -668,7 +667,7 @@ def configure(parser):
     parser.add_argument("--left-wrist-camera", help="Linux V4L2 device for the left wrist camera")
     parser.add_argument("--right-wrist-camera", help="Linux V4L2 device for the right wrist camera")
     parser.add_argument("--collection-profile", type=Path,
-                        help="Own acquisition devices and enable the laptop console at /record")
+                          help="Own acquisition devices and enable recording on the PICO page")
     parser.add_argument("--recording-presets", type=Path,
                         help="JSON file defining named tasks and the streams to save")
     parser.add_argument("--host")

@@ -1,4 +1,4 @@
-"""Laptop recording console for the existing PICO control and capture owners."""
+"""Recording panel for the existing PICO control and capture owners."""
 
 import asyncio
 from hmac import compare_digest
@@ -106,11 +106,8 @@ class PicoCollection:
         headers = {"Cache-Control": "no-store"}
         commands = asyncio.Lock()
 
-        async def index(request):
-            html = page
-            if request.query.get("embedded") == "1":
-                html = page.replace("<body", "<body data-embedded", 1)
-            return web.Response(text=html, content_type="text/html", headers=headers)
+        async def panel(_request):
+            return web.Response(text=page, content_type="text/html", headers=headers)
 
         async def status(request):
             if not authenticated(request, token):
@@ -124,7 +121,7 @@ class PicoCollection:
                     with episode.lock:
                         counts = {name: episode.stats.get(name, {}).get("count", 0)
                                   for name in episode.manifest["streams"]}
-            return web.json_response({**snapshot, "cameras": self.cameras, "tracking": tracking,
+            return web.json_response({**snapshot, "tracking": tracking,
                                       "presets": self.presets, "sample_counts": counts}, headers=headers)
 
         async def command(request):
@@ -157,7 +154,7 @@ class PicoCollection:
                 return web.json_response({"error": str(exc)}, status=409, headers=headers)
             return await status(request)
 
-        app.add_routes([web.get("/record", index), web.get("/record/status", status),
+        app.add_routes([web.get("/record/panel", panel), web.get("/record/status", status),
                         web.post("/record/{action}", command)])
 
 

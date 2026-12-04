@@ -85,9 +85,6 @@
   #recording-panel small { color: var(--muted); font-weight: 400; margin-inline-start: 8px; }
   .recording-body { padding: 0 22px 16px; }
   .recording-body iframe { display: block; border: 0; width: 100%; height: 260px; }
-  .recording-body a { display: inline-flex; gap: 5px; margin-top: 8px;
-                      color: #a8cfc9; font-size: .8rem; text-decoration: none; }
-  .recording-body a:hover { text-decoration: underline; }
   @media (max-width: 670px) { .workspace { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -498,7 +495,7 @@ start.onclick = async () => {
           badge = recording?.active ? "视图调整 · 仍在录制" : "遥操暂停 · 调整视图";
           keys = "YB";
         } else if (recording?.selected) {
-          if (recording.reviewing) badge = "待验收";
+          if (recording.reviewing) badge = "退出沉浸后验收";
           else if (recording.active) badge = `录制中 ${Math.floor(recording.duration)} 秒 · 结束`;
           else if (recording.start) badge = `${recording.task} · 开始录制`;
           else badge = `${recording.task} · 等待就绪`;

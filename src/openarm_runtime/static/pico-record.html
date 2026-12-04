@@ -5,31 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenArm · PICO 录制台</title>
 <style>
-  :root { color-scheme: dark; font: 16px/1.55 system-ui, sans-serif; background: #10151a; color: #f3f6f8;
+  :root { color-scheme: dark; font: 16px/1.55 system-ui, sans-serif; background: transparent; color: #f3f6f8;
           --muted: #b6c3cd; --line: #34414b; --panel: #192127; --mint: #8be2d2; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { margin: 0; }
-  main { max-width: 1240px; margin: auto; padding: clamp(18px, 4vw, 48px); }
-  header, .states, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-  header { justify-content: space-between; margin-bottom: 18px; }
-  h1 { font-size: clamp(26px, 4vw, 42px); letter-spacing: -.025em; margin: 0; }
-  h2 { margin: 0 0 12px; font-size: 18px; }
-  .brand, a { color: var(--mint); }
-  .brand { margin: 0; font-size: .88rem; font-weight: 700; }
-  .states { position: sticky; top: 0; z-index: 1; background: #10151a; padding: 10px 0; }
-  .pill { border: 1px solid var(--line); border-radius: 999px; padding: 5px 13px; }
+  body { margin: 0; font-size: .95rem; }
+  .states, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .states { padding: 9px 0; border-block: 1px solid var(--line); gap: 4px 16px; }
+  .pill { font-size: .79rem; color: var(--muted); }
   [data-tone="ok"] { color: var(--mint); }
-  [data-tone="recording"] { color: #ffb8b1; border-color: #a15a59; background: #412729; }
-  .layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; margin-top: 12px; }
-  section, figure { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
-  section { padding: 18px; align-self: start; }
-  figure { margin: 0; overflow: hidden; }
-  figcaption { padding: 6px 12px; font-size: .88rem; color: var(--muted); }
-  .cameras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  figure:first-child { grid-column: 1 / -1; }
-  .preview { display: grid; place-items: center; aspect-ratio: 16/9; position: relative; background: #10151a; }
-  .preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  [data-tone="recording"] { color: #ffb8b1; }
+  .layout { margin-top: 14px; }
   .muted, label, summary { color: var(--muted); }
   label { display: grid; gap: 4px; margin-bottom: 12px; }
   input, select, button { min-height: 44px; border: 1px solid var(--line); border-radius: 8px;
@@ -64,30 +50,13 @@
   #streams { margin: 8px 0 0; font-size: .82rem; }
   #stream-details > summary { cursor: pointer; font-size: .82rem; }
   button.primary:disabled { background: #28353a; color: #a9bcc1; border-color: #3a4b50; opacity: 1; }
-  html:has(body[data-embedded]) { background: transparent; }
-  body[data-embedded] { font-size: .95rem; }
-  body[data-embedded] main { padding: 0; }
-  body[data-embedded] .layout { grid-template-columns: 1fr; margin-top: 14px; }
-  body[data-embedded] .layout > section { background: transparent; border: 0; padding: 0; }
-  body[data-embedded] header, body[data-embedded] #camera-panel,
-  body[data-embedded] .record-title { display: none; }
-  body[data-embedded] .states { position: static; background: transparent; padding: 9px 0;
-                               border-block: 1px solid var(--line); gap: 4px 16px; }
-  body[data-embedded] .pill { border: 0; padding: 0; border-radius: 0; font-size: .79rem; color: var(--muted); }
-  body[data-embedded] .pill[data-tone="ok"] { color: var(--mint); }
-  body[data-embedded] .pill[data-tone="recording"] { color: #ffb8b1; background: transparent; }
   @media (min-width: 560px) {
-    body[data-embedded] .task-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 26px; }
+    .task-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 26px; }
   }
-  @media (max-width: 740px) { .layout { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <main>
-  <header>
-    <div><p class="brand">OpenArm · PICO</p><h1>示范录制台</h1></div>
-    <a href="/">PICO 遥操页 ↗</a>
-  </header>
   <form id="login">
     <label>连接密码<input id="token" type="password" autocomplete="off" required></label>
     <button class="primary">连接录制台</button>
@@ -100,13 +69,7 @@
       <span class="pill" id="health">数据 · —</span>
     </div>
     <div class="layout">
-      <section id="camera-panel" aria-label="相机预览">
-        <h2>相机预览</h2>
-        <div class="cameras" id="cameras"></div>
-        <p class="muted" id="no-cameras" hidden>未配置头部或腕部预览。</p>
-      </section>
       <section aria-label="录制和验收">
-        <h2 class="record-title">采集任务</h2>
         <div class="task-layout">
           <label><span class="field-title">任务预设</span><select id="preset"><option value="">不录制</option></select></label>
           <div id="selected-streams" hidden>
@@ -145,17 +108,14 @@
 </main>
 <script type="module">
 const get = id => document.getElementById(id);
-const names = {head: "头部", left: "左腕", right: "右腕"};
 const streamNames = {"robot/left": "左臂运动", "robot/right": "右臂运动", "camera/head": "头部相机",
   "camera/left": "左腕相机", "camera/right": "右腕相机",
   "camera/left_wrist": "左腕相机", "camera/right_wrist": "右腕相机"};
-const embedded = document.body.hasAttribute("data-embedded");
 const labels = {idle: "待机", ready: "待机", recording: "录制中", draining: "写入中",
                 review: "待验收", incomplete: "数据不完整", closed: "已关闭"};
 let status = null;
 let busy = false;
 let connected = false;
-let cameraKey;
 let commandVersion = 0;
 
 function error(message) {
@@ -175,38 +135,6 @@ async function request(path, body) {
 
 function online(stream) {
   return stream.age_s !== null && stream.age_s >= 0 && stream.age_s <= stream.max_age_s;
-}
-
-function showCameras(cameras, streams) {
-  const key = JSON.stringify(cameras);
-  if (key !== cameraKey) {
-    cameraKey = key;
-    get("cameras").replaceChildren();
-    for (const name of Object.keys(names).filter(name => name in cameras)) {
-      const figure = document.createElement("figure");
-      const caption = document.createElement("figcaption");
-      caption.textContent = names[name];
-      const preview = document.createElement("div");
-      preview.className = "preview";
-      const image = document.createElement("img");
-      image.id = `camera-${name}`;
-      image.alt = `${names[name]}相机`;
-      const hint = document.createElement("span");
-      hint.id = `hint-${name}`;
-      hint.textContent = "等待相机";
-      preview.append(hint, image);
-      figure.append(caption, preview);
-      get("cameras").append(figure);
-    }
-    get("no-cameras").hidden = Object.keys(cameras).length !== 0;
-  }
-  for (const [name, stream] of Object.entries(cameras)) {
-    const image = get(`camera-${name}`);
-    const fresh = streams[stream] && online(streams[stream]);
-    image.hidden = !fresh;
-    if (fresh && !image.hasAttribute("src")) image.src = `/video/${name}`;
-    if (!fresh) image.removeAttribute("src");
-  }
 }
 
 function render() {
@@ -230,7 +158,7 @@ function render() {
   get("health").dataset.tone = ready ? "ok" : "";
   get("preset").disabled = active || reviewing || busy;
   get("selected-streams").hidden = !selected.length;
-  get("xr-tip").hidden = !embedded || !preset || active || reviewing;
+  get("xr-tip").hidden = !preset || active || reviewing;
   get("start").hidden = active || reviewing || !preset;
   get("start").disabled = busy || !ready;
   get("finish").hidden = !active;
@@ -263,8 +191,7 @@ function render() {
     row.textContent = `${streamNames[name] || name} · ${selected.includes(name) ? "会保存" : "不保存"} · ${online(stream) ? "在线" : "未就绪"}`;
     return row;
   }));
-  if (!embedded) showCameras(status?.cameras || {}, status?.streams || {});
-  if (embedded) parent.postMessage({recordingState: {
+  parent.postMessage({recordingState: {
     selected: Boolean(preset), start: ready && !active && !reviewing && !busy,
     finish: state === "recording" && !busy, active, reviewing,
     duration: status?.duration_s ?? 0, task: preset?.task || ""
@@ -354,10 +281,10 @@ if (document.body.hasAttribute("data-passwordless")) {
   }).catch(() => {});
 }
 refresh();
-if (embedded) new ResizeObserver(([entry]) => {
+new ResizeObserver(([entry]) => {
   parent.postMessage({recordingHeight: Math.ceil(entry.contentRect.height) + 6}, location.origin);
 }).observe(document.querySelector("main"));
-if (embedded) addEventListener("message", event => {
+addEventListener("message", event => {
   if (event.origin !== location.origin || event.source !== parent) return;
   if (event.data?.recordingToggle === true) {
     if (!get("finish").hidden && !get("finish").disabled) get("finish").click();

@@ -1,6 +1,6 @@
 # Teleoperation demonstration collection
 
-For PICO, use the [PICO laptop recording workflow](../examples/pico-classic/README.md#record-demonstrations-from-a-laptop).
+For PICO, use the [PICO recording workflow](../examples/pico-classic/README.md#record-demonstrations-in-pico).
 It shares the raw recorder described below, with PICO instead of a leader arm.
 The Viser operator workflow below is for leader control.
 

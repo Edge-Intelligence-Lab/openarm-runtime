@@ -105,16 +105,16 @@ to their calibrated motor zeros. This uses the
 each gripper's entry position during motion and disabling both arms afterward.
 Use **停止** to cancel. Confirm the return path is clear before starting.
 
-## Record demonstrations from a laptop
+## Record demonstrations in PICO
 
 Add `--collection-profile /path/to/collection.json` and
 `--recording-presets /path/to/recording-presets.json` to the same command, and omit
 `--camera`, `--left-wrist-camera` and `--right-wrist-camera`. Use the
 [collection profile](../collection.json) to configure the raw output directory,
 video profile and optional tactile readers. Name RGB streams `head`, `left`
-and `right` (or `left_wrist` and `right_wrist`) to show them in both interfaces.
-The collection process owns these devices; both pages preview those same
-captures. Use the `tactile` extra if the profile includes tactile sensors.
+and `right` (or `left_wrist` and `right_wrist`) to show them in PICO.
+The collection process owns these devices and provides the same captures for
+preview. Use the `tactile` extra if the profile includes tactile sensors.
 
 The [task preset](../../config/recording-presets.json) saves the left arm, left
 wrist camera and head camera for `圆柱扶正`. Use exact stream names from the machine
@@ -127,13 +127,11 @@ arms can be controlled or which cameras can be previewed. No operator name is sa
   record, expand it and select a preset before entering immersive mode. With
   both grips and triggers released, press left **X** or right **A** to start or
   finish recording. A badge shows progress. Review the finished episode in
-  the browser panel after leaving immersive mode, or from the laptop.
-- **Laptop:** open `/record` on the same HTTPS address. Select the same preset
-  to operate the recorder independently, or review the episode started in PICO.
-  Ending a recording leaves teleoperation active. Losing control of an arm
-  included in an open recording invalidates that episode.
+  the same page's **示范录制** panel after leaving immersive mode. End the
+  recording before leaving immersive mode. Losing control of an arm included
+  in an open recording invalidates that episode.
 
-The laptop page records validated arm exchanges and configured sensor streams
+The recorder saves validated arm exchanges and configured sensor streams
 through the [existing raw collection format](../../docs/collection.md).
 The arm stream contains pre-command feedback and the dispatched target in
 radians; there is no leader stream in this mode.
