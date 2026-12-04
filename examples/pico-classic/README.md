@@ -60,7 +60,9 @@ with `--profile` instead of individual flags. Its fields are:
 - `gravity_profiles`: left/right keys with the contents of each arm's gravity
   JSON. `ik_profile` contains the left/right IK definitions.
 - `collection_profile`: recording settings, with an inline `cameras` array
-  instead of `video_profile`. `recording_presets` contains the task map.
+  instead of `video_profile`. Set `recording_presets` to `recording-presets.json`
+  to use the task list beside the deployment file. Edit the task list separately
+  from the hardware configuration; restart the service to load changes.
 - `pico`: the listener's `host` and optional `port`, plus `tls` with `cert`
   and `key` as PEM strings and `token` as the token string (omit the token only
   when `pico.passwordless` is `true`).
@@ -74,7 +76,7 @@ the private file over an authenticated channel. The CA signing key is not
 needed at runtime. Use `--smoke` to validate without opening devices.
 
 ```sh
-python3 examples/pico-classic/launch.py deployment.local.json
+python3 examples/pico-classic/launch.py config/deployment.local.json
 ```
 
 The cameras are optional. Use `--left-wrist-camera` and `--right-wrist-camera`
@@ -113,7 +115,7 @@ and `right` (or `left_wrist` and `right_wrist`) to show them in both interfaces.
 The collection process owns these devices; both pages preview those same
 captures. Use the `tactile` extra if the profile includes tactile sensors.
 
-The [example preset](recording-presets.example.json) saves the left arm, left
+The [task preset](../../config/recording-presets.json) saves the left arm, left
 wrist camera and head camera for `圆柱扶正`. Use exact stream names from the machine
 profile. If that wrist camera is named `left_wrist`, set `camera/left_wrist` in the
 preset. Other examples of stream names are `robot/right` and `tactile/left_pad`.

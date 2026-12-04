@@ -738,6 +738,10 @@ def serve_classic(args):
             from scipy.spatial.transform import Rotation  # noqa: F401
         if args.ik_profile is not None:
             load_arms(args.ik_profile)
+        if args.recording_presets is not None:
+            from .pico_collection import load_presets
+
+            load_presets(args.recording_presets)
         print("PICO Classic integration import and routes OK; no devices opened")
         return
     if not all((args.config, args.ik_profile, args.cert, args.key)):

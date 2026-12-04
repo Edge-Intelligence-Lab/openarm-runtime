@@ -82,5 +82,11 @@ def deployment_options(data, source):
                     sensor["device"] = resolved(sensor["device"])
             options["collection_profile"] = stage("collection", collection)
         if "recording_presets" in data:
-            options["recording_presets"] = stage("presets", data["recording_presets"])
+            presets = data["recording_presets"]
+            if isinstance(presets, str) and presets.strip():
+                options["recording_presets"] = resolved(presets)
+            elif isinstance(presets, dict):
+                options["recording_presets"] = stage("presets", presets)
+            else:
+                raise ValueError("recording_presets must be a path or an inline task map")
         yield Path(stage("startup", options))

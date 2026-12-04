@@ -3,6 +3,8 @@ recursive-include docs *.md
 recursive-include tests *.py
 include LICENSE CHANGELOG.md CONTRIBUTING.md
 recursive-include examples *.py *.json
+include config/recording-presets.json
+exclude config/deployment.local.json
 include examples/pico-classic/README.md
 recursive-include src/openarm_simulation/assets LICENSE *.xml *.obj *.stl
 recursive-include src/openarm_runtime/calibration *.json
