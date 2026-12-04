@@ -112,14 +112,21 @@ class FixedJointPreparation:
         if not finite(context.control_hz) or not 20 <= context.control_hz <= 200:
             raise ValueError("Preparation requires 20..200Hz control")
         self.period = 1 / context.control_hz
+        if self.continuous_prefix > 1:
+            from scipy.interpolate import CubicHermiteSpline, PchipInterpolator
+
+            self.interpolators = (CubicHermiteSpline, PchipInterpolator)
 
     def measured(self, observation):
         history = observation.streams.get(f"robot/{self.side}", ())
         if not history or not history[-1].valid or history[-1].error:
             raise RuntimeError("Preparation robot feedback missing")
         sample = history[-1]
-        if not finite(sample.received_at) or not 0 <= observation.captured_at-sample.received_at <= .15:
+        if not finite(sample.received_at):
             raise RuntimeError("Preparation robot feedback stale")
+        age = observation.captured_at - sample.received_at
+        if not 0 <= age <= .15:
+            raise RuntimeError(f"Preparation robot feedback stale ({age * 1000:.0f} ms)")
         values = vector([row[0] for row in sample.data], 8, "measured preparation joints")
         if self.feedback_reference is None:
             self.spec.validate(values)
@@ -185,8 +192,7 @@ class FixedJointPreparation:
 
     def _continuous_segment(self):
         import numpy as np
-        from scipy.interpolate import CubicHermiteSpline, PchipInterpolator
-
+        CubicHermiteSpline, PchipInterpolator = self.interpolators
         points = [self.origin, *(w["joints_rad"] + (self.origin[7],)
                                   for w in self.waypoints[:self.continuous_prefix])]
         times = np.r_[0., np.cumsum([self.segment_ticks(a, b) * self.period

@@ -116,15 +116,17 @@ class ClassicAdapterTests(unittest.TestCase):
 
         @contextmanager
         def opened(*_args):
+            self.assertEqual(events, ["bind"])
             events.append("enable")
             yield arm
             events.append("disable")
 
-        with patch("openarm_runtime.pico_classic.prepare_held_arm", return_value=ready) as prepare:
+        with (patch("openarm_runtime.pico_classic.bind_waiting_route", side_effect=lambda *_: events.append("bind")),
+              patch("openarm_runtime.pico_classic.prepare_held_arm", return_value=ready) as prepare):
             follow(session, SimpleNamespace(rate_hz=20), chain, side="left", open_arm=opened)
         self.assertIs(prepare.call_args.args[1], arm)
         arm.track.assert_called_once_with(dict(enumerate(ready, 1)))
-        self.assertEqual(events, ["enable", "disable"])
+        self.assertEqual(events, ["bind", "enable", "disable"])
 
     def test_runtime_preflight_gravity_and_verified_cleanup(self):
         profile, chain = Mock(), Mock()

@@ -3,6 +3,21 @@ const defaultWidth = {head: .58, left: .36, right: .36};
 const add = (a, b) => a.map((value, index) => value + b[index]);
 const mul = (a, scalar) => a.map(value => value * scalar);
 const axis = (matrix, offset) => Array.from(matrix.slice(offset, offset + 3));
+// 24-unit line icons. The short label stays visible; focus reveals the full action.
+const actionIcons = {
+  "双臂回零": ["回零", "M3 11l9-8 9 8M6 10v11h12V10M10 21v-6h4v6"],
+  "前往等待位": ["待位", "M12 19V5m-5 5 5-5 5 5M4 20h16"],
+  "停止回位": ["停止", "M5 5h14v14H5z"],
+  "开始录制": ["录制", "M20 12a8 8 0 1 0-16 0 8 8 0 1 0 16 0z", true],
+  "结束录制": ["结束", "M5 5h14v14H5z", true],
+  "保存成功": ["成功", "M4 12l5 5L20 6"],
+  "保存失败": ["失败", "M12 3 2 20h20zM12 9v5m0 3h.01"],
+  "弃用": ["弃用", "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"],
+  "显示相机": ["相机", "M3 6h12v12H3zM15 10l6-4v12l-6-4"],
+  "隐藏相机": ["相机", "M3 6h12v12H3zM15 10l6-4v12l-6-4M2 22 22 2"],
+  "标定方向": ["方向", "M12 2v4m0 12v4M2 12h4m12 0h4M18 12a6 6 0 1 0-12 0 6 6 0 1 0 12 0z"],
+  "退出遥操": ["退出", "M11 4H4v16h7M9 12h12m-4-4 4 4-4 4"],
+};
 
 export function createCameraWindows(session, streams, initialScale) {
   const gl = document.createElement("canvas").getContext("webgl", {xrCompatible: true, alpha: true});
@@ -69,6 +84,7 @@ export function createCameraWindows(session, streams, initialScale) {
   let menuKey = "";
   let stickArmed = false;
   let clickArmed = false;
+  const iconPaths = new Map();
 
   function badgePose(viewer) {
     const matrix = viewer.transform.matrix;
@@ -133,7 +149,7 @@ export function createCameraWindows(session, streams, initialScale) {
     }
     const {canvas, context, texture} = badge;
     const columns = Math.min(3, actions.length);
-    canvas.height = 96 + (columns ? Math.ceil(actions.length / columns) * 96 : 0);
+    canvas.height = 96 + (columns ? Math.ceil(actions.length / columns) * 96 + 44 : 0);
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.fillStyle = recording ? "#4a272d" : "#15252b";
     context.beginPath();
@@ -166,10 +182,32 @@ export function createCameraWindows(session, streams, initialScale) {
       context.beginPath();
       context.roundRect(x + 4, y, width - 8, 76, 12);
       context.fill();
-      context.fillStyle = index === focusedAction ? "#102b24" : "#dcfff6";
+      const ink = index === focusedAction ? "#102b24" : "#dcfff6";
+      context.fillStyle = ink;
+      const [short, path, solid] = actionIcons[label] || [label];
+      const center = x + width / 2;
+      if (path) {
+        if (!iconPaths.has(path)) iconPaths.set(path, new Path2D(path));
+        context.save();
+        context.translate(center - 63, y + 22);
+        context.scale(1.3, 1.3);
+        context.strokeStyle = ink;
+        context.lineWidth = 1.8;
+        context.lineCap = "round";
+        context.lineJoin = "round";
+        if (solid) context.fill(iconPaths.get(path));
+        else context.stroke(iconPaths.get(path));
+        context.restore();
+      }
       context.font = "30px sans-serif";
-      context.fillText(label, x + width / 2, y + 38, width - 20);
+      context.fillText(short, center + (path ? 15 : 0), y + 38, path ? width - 78 : width - 20);
     });
+    if (actions.length) {
+      context.fillStyle = "#bfdbd8";
+      context.font = "26px sans-serif";
+      const label = actions[focusedAction]?.[0] ?? actions[0][0];
+      context.fillText(`${label} · 扳机确认`, canvas.width / 2, canvas.height - 27, canvas.width - 32);
+    }
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
     badge.text = text;

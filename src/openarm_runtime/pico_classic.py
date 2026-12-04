@@ -269,14 +269,19 @@ def refine_posture(chain, reference, primary, target, preferred, lower, upper, p
     return trial
 
 
-def prepare_held_arm(session, arm, route, period, bounds):
-    from openarm_policy.contracts import ActionSpec, Context, Observation, SensorSample
+def bind_waiting_route(route, period, bounds):
+    from openarm_policy.contracts import ActionSpec, Context
     from openarm_policy.robots import joint_spec, state_specs
 
     side = route.side
     spec = ActionSpec(joint_spec((side,)).names, tuple(bounds[:, 0]), tuple(bounds[:, 1]))
     route.bind(SimpleNamespace(spec=spec), Context(spec, state_specs((side,)), 1 / period))
 
+
+def prepare_held_arm(session, arm, route, period):
+    from openarm_policy.contracts import Observation, SensorSample
+
+    side = route.side
     def observe(sequence):
         states = [arm.states[mid] for mid in range(1, 9)]
         sample = SensorSample(sequence, min(state.received_at for state in states),
@@ -329,11 +334,13 @@ def follow(session, profile, chain, *, open_arm=classic_right, side="right", vel
     steps = [velocity * period] * 7 + [.5 * period]
 
     arm_options = {"observe": session.observe} if session.observe is not None else {}
+    if session.preparation is not None:
+        bind_waiting_route(session.preparation, period, bounds)
     with open_arm(profile, session.cancelled, chain, **arm_options) as arm:
         await_release = session.preparation is not None
         initial = [arm.base[i] for i in range(1, 9)]
         if session.preparation is not None:
-            initial = prepare_held_arm(session, arm, session.preparation, period, bounds)
+            initial = prepare_held_arm(session, arm, session.preparation, period)
             if initial is None:
                 return
         session.arm_ready.set()
