@@ -207,10 +207,11 @@ class FixedJointPreparation:
             raise ValueError("Preparation plan exceeds maximum_duration_s")
         return duration
 
-    def _continuous_segment(self):
+    def continuous_trajectory(self, origin):
+        """Return the exact curve and timing used for a continuous waypoint prefix."""
         import numpy as np
         CubicHermiteSpline, PchipInterpolator = self.interpolators
-        points = [self.origin, *(w["joints_rad"] + (self.origin[7],)
+        points = [origin, *(w["joints_rad"] + (origin[7],)
                                   for w in self.waypoints[:self.continuous_prefix])]
         times = np.r_[0., np.cumsum([self.segment_ticks(a, b) * self.period
                                     for a, b in zip(points, points[1:])])]
@@ -227,9 +228,13 @@ class FixedJointPreparation:
         peak_acceleration = np.maximum(np.abs(2 * quadratic), np.abs(6 * cubic * duration + 2 * quadratic))
         scale = max(1., float(np.max(peak_speed / self.speed)),
                     math.sqrt(float(np.max(peak_acceleration / self.acceleration))))
+        return curve, times, math.ceil(times[-1] * scale / self.period)
+
+    def _continuous_segment(self):
+        curve, times, ticks = self.continuous_trajectory(self.origin)
         self.index = self.continuous_prefix - 1
         self._segment()
-        self.ticks = math.ceil(times[-1] * scale / self.period)
+        self.ticks = ticks
         self.curve = curve
         self.curve_times = times
 

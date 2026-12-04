@@ -326,23 +326,34 @@ def planned_return_stage(request, session, arm, chain, bounds, period):
     def cancelled():
         return session.cancel_correction.is_set() or session.cancelled() or time.monotonic() >= deadline
 
+    def stage_for(path, smooth):
+        points = [dict(name=f"table_return_{index + 1}", joints_rad=joints)
+                  for index, joints in enumerate(path)]
+        if request.gripper is not None:
+            points.append(dict(name="waiting_gripper", joints_rad=request.goal, gripper_rad=request.gripper))
+        return FixedJointPreparation(request.side, points, velocity_rad_s=math.radians(10),
+                                     settle_tolerance_rad=math.radians(3),
+                                     continuous_prefix=len(path) if smooth else 0)
+
+    def blend(path):
+        stage = stage_for(path, smooth=True)
+        bind_waiting_route(stage, period, bounds)
+        curve, times, ticks = stage.continuous_trajectory(reference)
+        return curve, times, ticks * period, max(stage.speed[:7])
+
     with ThreadPoolExecutor(max_workers=1) as executor:
-        result = executor.submit(plan_table_return, request, chain, reference[:7], bounds[:7], cancelled)
-        while not result.done() and not cancelled():
+        result = executor.submit(plan_table_return, request, chain, reference[:7], bounds[:7], cancelled,
+                                 blend=blend)
+        while not result.done() and not session.cancel_correction.is_set() and not session.cancelled():
             started = time.monotonic()
             arm.track(dict(enumerate(reference, 1)))
             time.sleep(max(0, period - (time.monotonic() - started)))
-        if cancelled():
-            raise NoTableRoute("已取消规划" if session.cancel_correction.is_set() else "没有及时找到避桌路径")
-        path = result.result()
+        if session.cancel_correction.is_set() or session.cancelled():
+            raise NoTableRoute("已取消规划")
+        path, smooth = result.result()
     if any(abs(arm.states[mid].position - reference[mid - 1]) > .035 for mid in range(1, 8)):
         raise NoTableRoute("机械臂尚未停稳，请松开握键后重试")
-    points = [dict(name=f"table_return_{index + 1}", joints_rad=joints)
-              for index, joints in enumerate(path)]
-    if request.gripper is not None:
-        points.append(dict(name="waiting_gripper", joints_rad=request.goal, gripper_rad=request.gripper))
-    return FixedJointPreparation(request.side, points, velocity_rad_s=math.radians(10),
-                                 settle_tolerance_rad=math.radians(3))
+    return stage_for(path, smooth)
 
 
 def follow(session, profile, chain, *, open_arm=classic_right, side="right", velocity=.25):

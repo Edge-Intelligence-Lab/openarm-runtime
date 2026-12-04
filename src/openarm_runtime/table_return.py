@@ -31,7 +31,7 @@ def validate_table(table):
     return table
 
 
-def plan_table_return(request, chain, start, limits, cancelled=lambda: False):
+def plan_table_return(request, chain, start, limits, cancelled=lambda: False, *, blend=None):
     import numpy as np
     import pinocchio as pin
 
@@ -74,7 +74,7 @@ def plan_table_return(request, chain, start, limits, cancelled=lambda: False):
     if not all(allowed(q) for q in ends):
         raise NoTableRoute("当前位置或目标没有足够的桌面／双臂净空")
     if connects(*ends) and not cancelled():
-        return [tuple(float(q) for q in ends[1])]
+        return [tuple(float(q) for q in ends[1])], False
 
     # Frozen preparation waypoints provide a reproducible corridor around the table.
     # Add bounded detour samples near the current pose and along the corridor.
@@ -84,6 +84,7 @@ def plan_table_return(request, chain, start, limits, cancelled=lambda: False):
     nodes = ends + [q for q in anchors + samples if allowed(q)]
     queue = deque([0])
     parent = {0: None}
+    fallback = None
     while queue and not cancelled():
         index = queue.popleft()
         candidates = sorted((k for k in range(len(nodes)) if k not in parent),
@@ -91,14 +92,31 @@ def plan_table_return(request, chain, start, limits, cancelled=lambda: False):
         for k in candidates[:16]:
             if not connects(nodes[index], nodes[k]):
                 continue
-            parent[k] = index
             if k == 1:
-                path = []
-                while k:
-                    path.append(tuple(float(q) for q in nodes[k]))
-                    k = parent[k]
+                path = [tuple(float(q) for q in nodes[1])]
+                previous = index
+                while previous:
+                    path.append(tuple(float(q) for q in nodes[previous]))
+                    previous = parent[previous]
                 if len(path) > 31:
-                    raise NoTableRoute("绕桌路线过长，保持当前位置")
-                return path[::-1]
+                    continue
+                path.reverse()
+                if blend is None:
+                    return path, False
+                # Check the actual smoothed geometry, not just its waypoint chords.
+                # A curve may cut inside an otherwise collision-free corner.
+                curve, times, duration_s, speed = blend(path)
+                count = max(1, math.ceil(duration_s * speed / .02))
+                knots = np.unique(np.r_[times, np.linspace(0., times[-1], count + 1)])
+                moving_at_corners = np.all(np.max(np.abs(curve(times[1:-1], 1)[:, :7]), axis=1) > 1e-6)
+                smooth = moving_at_corners and all(not cancelled() and allowed(q[:7]) for q in curve(knots))
+                if smooth:
+                    return path, True
+                if fallback is None:
+                    fallback = path
+                continue
+            parent[k] = index
             queue.append(k)
+    if fallback is not None:
+        return fallback, False
     raise NoTableRoute("未找到可绕开桌面的返回路径，保持当前位置")
