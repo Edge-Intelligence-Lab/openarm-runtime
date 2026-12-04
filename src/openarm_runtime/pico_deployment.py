@@ -22,6 +22,8 @@ def deployment_options(data, source):
         if data.keys() & {"tls", "host", "port", "passwordless"}:
             raise ValueError("Put PICO listener and TLS options inside the pico section")
         data.update(pico)
+        if isinstance(pico.get("tls"), dict):
+            data.setdefault("passwordless", "token" not in pico["tls"])
     required = {"config", "ik_profile", "gravity_profiles", "tls"}
     optional = {"runtime_python", "host", "port", "allow_unreadable_mode", "passwordless",
                 "collection_profile", "recording_presets"}

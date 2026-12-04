@@ -64,8 +64,9 @@ with `--profile` instead of individual flags. Its fields are:
   to use the task list beside the deployment file. Edit the task list separately
   from the hardware configuration; restart the service to load changes.
 - `pico`: the listener's `host` and optional `port`, plus `tls` with `cert`
-  and `key` as PEM strings and `token` as the token string (omit the token only
-  when `pico.passwordless` is `true`).
+  and `key` as PEM strings. On the lab LAN, omit `tls.token` for passwordless
+  operation. To require a connection password, set `tls.token`; HTTPS is used
+  in either mode.
 - `runtime_python`: the interpreter path used by `launch.py`.
   `allow_unreadable_mode` is an optional hardware commissioning override.
 

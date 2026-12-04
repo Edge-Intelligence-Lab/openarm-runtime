@@ -44,6 +44,7 @@ class StartupProfileTests(unittest.TestCase):
             with deployment_options(data, source) as startup:
                 config = json.loads(startup.read_text())
                 self.assertEqual(config["host"], "localhost")
+                self.assertFalse(config["passwordless"])
                 key = Path(config["key"])
                 self.assertEqual(key.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(json.loads(Path(config["ik_profile"]).read_text())["left"]["urdf"],
@@ -53,9 +54,12 @@ class StartupProfileTests(unittest.TestCase):
                 self.assertEqual(json.loads(Path(collection["video_profile"]).read_text())["cameras"][0]["device"],
                                  str(root / "camera"))
             self.assertFalse(key.exists())
+            data["pico"]["tls"].pop("token")
             data["recording_presets"] = "recording-presets.json"
             with deployment_options(data, source) as startup:
                 config = json.loads(startup.read_text())
+                self.assertTrue(config["passwordless"])
+                self.assertNotIn("token_file", config)
                 self.assertEqual(config["recording_presets"], str(root / "recording-presets.json"))
             source.chmod(0o644)
             with self.assertRaisesRegex(ValueError, "permissions"), deployment_options(data, source):
