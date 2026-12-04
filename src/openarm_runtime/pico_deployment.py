@@ -25,7 +25,7 @@ def deployment_options(data, source):
         if isinstance(pico.get("tls"), dict):
             data.setdefault("passwordless", "token" not in pico["tls"])
     required = {"config", "ik_profile", "gravity_profiles", "tls"}
-    optional = {"runtime_python", "host", "port", "allow_unreadable_mode", "passwordless",
+    optional = {"runtime_python", "can_service", "host", "port", "allow_unreadable_mode", "passwordless",
                 "collection_profile", "recording_presets"}
     if not required <= data.keys() or data.keys() - required - optional - {"schema"}:
         raise ValueError("Invalid PICO deployment fields")

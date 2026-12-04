@@ -69,6 +69,10 @@ with `--profile` instead of individual flags. Its fields are:
   in either mode.
 - `runtime_python`: the interpreter path used by `launch.py`.
   `allow_unreadable_mode` is an optional hardware commissioning override.
+- `can_service`: optional name of an existing systemd service that configures
+  and brings up the CAN links without sending motor commands. `launch.py` runs
+  `sudo systemctl start` only if a configured link is down, then checks again.
+  This may prompt for the workstation sudo password. `--smoke` skips CAN setup.
 
 Keep this file private (`chmod 600`), outside Git. Model assets such as URDFs
 and the Python environment are referenced by path; they are not copied into
