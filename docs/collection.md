@@ -2,6 +2,7 @@
 
 For PICO, use the [PICO recording workflow](../examples/pico-classic/README.md#record-demonstrations-in-pico).
 It shares the raw recorder described below, with PICO instead of a leader arm.
+See [PICO design principles](pico-design.md) for how task profiles select streams.
 The Viser operator workflow below is for leader control.
 
 The operator keeps following active between episodes, records an explicit segment,

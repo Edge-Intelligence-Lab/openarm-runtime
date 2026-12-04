@@ -3,6 +3,8 @@
 This optional Runtime command serves one HTTPS WebXR page for Classic
 arm teleoperation. It uses Runtime's CAN transport, joint limits,
 gravity compensation and `DifferentialIK`.
+See [PICO design principles](../../docs/pico-design.md) for why hardware
+deployment, task selection, and recording are configured separately.
 
 ## Install and configure
 
@@ -111,9 +113,10 @@ Empty the grippers and confirm the return path is clear before starting.
 
 ## Record demonstrations in PICO
 
-Add `--collection-profile /path/to/collection.json` and
-`--recording-presets /path/to/recording-presets.json` to the same command, and omit
-`--camera`, `--left-wrist-camera` and `--right-wrist-camera`. Use the
+With a deployment file, choose the task at startup with `--task`. If using
+individual flags instead, add `--collection-profile /path/to/collection.json`
+and `--task /path/to/task.json`, and omit `--camera`, `--left-wrist-camera`
+and `--right-wrist-camera`. Use the
 [collection profile](../collection.json) to configure the raw output directory,
 video profile and optional tactile readers. Name RGB streams `head`, `left`
 and `right` (or `left_wrist` and `right_wrist`) to show them in PICO.

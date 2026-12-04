@@ -29,6 +29,8 @@ The optional `pico-classic` command serves one WebXR control page for Classic
 arms. Dual-arm installations support independent hand control, head and wrist
 camera windows, and return to calibrated motor zero.
 See the [PICO install and launch walkthrough](examples/pico-classic/README.md).
+See [PICO design principles](docs/pico-design.md) for the deployment/task split,
+in-headset workflow, and recording boundaries.
 
 ## Policy execution and gravity compensation
 
