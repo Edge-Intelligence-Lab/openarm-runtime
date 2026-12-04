@@ -11,6 +11,7 @@
     "waiting_route": {
       "start_reference_rad": [0, 0, 0, 0, 0, 0, 0],
       "start_tolerance_rad": 0.15,
+      "ready_correction_rad": 0.15,
       "continuous": true,
       "velocity_rad_s": 0.30,
       "gripper_velocity_rad_s": 0.30,

@@ -377,6 +377,7 @@ start.onclick = async () => {
     let retryDelay = 250;
     let socketDeadline = Infinity;
     let switching = false;
+    let correcting = false;
     let recordRequestedUntil = 0;
     let previousRecordingPhase;
     let shownWaitingError = "";
@@ -392,6 +393,7 @@ start.onclick = async () => {
       socket?.close();
       for (const side of sides) waitForNeutral.add(side);
       armsReady = false;
+      correcting = false;
       cameraCount = 0;
       nextCameraAt = Infinity;
       updateCameras([], false);
@@ -420,6 +422,11 @@ start.onclick = async () => {
           if (state.socket !== socket || active !== state) return;
           socketDeadline = performance.now() + 1500;
           const reply = JSON.parse(event.data);
+          if (reply.correction) {
+            correcting = reply.correction === "running";
+            if (!correcting) waitingError = reply.correction === "已到等待位" ? "" : reply.correction;
+            if (!reply.arms) return;
+          }
           if (!reply.arms) {
             if (waitingPhase === "moving") {
               waitingError = reply.error || "回位连接结束";
@@ -473,10 +480,17 @@ start.onclick = async () => {
     if (!waitingPreset) void openControl();
 
     function moveBeforeFollowing(command) {
-      if (switching || !["pending", "done"].includes(waitingPhase)) return;
+      if (switching || correcting || !["pending", "done"].includes(waitingPhase)) return;
       const previous = state.socket;
       if (previous) {
         if (previous.readyState !== WebSocket.OPEN) return;
+        if (command.startsWith("wait/")) {
+          correcting = true;
+          waitingError = "";
+          for (const side of sides) releaseBeforeGrip.add(side);
+          previous.send("correct/" + command.slice(5));
+          return;
+        }
         switching = true;
         socketDeadline = performance.now() + 5000;
         previous.onmessage = null;
@@ -562,11 +576,11 @@ start.onclick = async () => {
           else waitingError = "录制数据流未就绪";
           recordRequestedUntil = 0;
         }
-        const moving = waitingPhase === "moving" || waitingPhase === "homing";
+        const moving = correcting || waitingPhase === "moving" || waitingPhase === "homing";
         const canMove = !switching && !moving && !recordRequestedUntil && !recording?.active && !recording?.reviewing
           && (!state.socket || (armsReady && state.socket.readyState === WebSocket.OPEN));
         const stopMove = () => {
-          if (state.socket?.readyState === WebSocket.OPEN) state.socket.send("stop");
+          if (state.socket?.readyState === WebSocket.OPEN) state.socket.send(correcting ? "cancel-correction" : "stop");
           else state.socket?.close();
         };
         const canStartWithoutWait = waitingPhase === "pending" && !state.socket && recording?.selected;
@@ -582,7 +596,7 @@ start.onclick = async () => {
         const actions = [
           waitingPhase === "homing" ? ["停止回位", stopMove, false, "home"]
             : ["双臂回零", () => moveBeforeFollowing("home"), home.hidden || !canMove, "home"],
-          waitingPhase === "moving" ? ["停止回位", stopMove, false, "wait"]
+          waitingPhase === "moving" || correcting ? ["停止回位", stopMove, false, "wait"]
             : ["前往等待位", () => moveBeforeFollowing("wait/" + waitingPreset), !waitingPreset || !canMove, "wait"],
           [recording?.active ? "结束录制" : "开始录制", recordAction,
             switching || !!recordRequestedUntil || !!recording?.reviewing ||
@@ -610,7 +624,8 @@ start.onclick = async () => {
         const gripsReleased = !hands.some(({gamepad}) => gamepad.buttons[1]?.pressed);
         const clicked = windows.selectAction(viewer, hands, actions, gripsReleased && !layoutHand);
         if (active !== state) return;
-        const paused = switching || waitingPhase !== "done" || clicked || Boolean(layoutPress) || Boolean(recording?.reviewing);
+        const paused = switching || correcting || waitingPhase !== "done" || clicked || Boolean(layoutPress)
+          || Boolean(recording?.reviewing);
         if (waitingPhase === "done" && viewer && now >= retryAt) void openControl(true);
         if (switching && state.socket && now >= socketDeadline) {
           waitingError = "控制交接超时，未启动回位";

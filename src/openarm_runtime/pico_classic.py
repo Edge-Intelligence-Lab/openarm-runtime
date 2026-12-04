@@ -50,6 +50,9 @@ class InputSession:
         self.arm_ready = threading.Event()
         self.preparation_sampling = threading.Event()
         self.preparation = None
+        self.correction = None
+        self.correction_status = None
+        self.cancel_correction = threading.Event()
         self.observe = None
         self.stopped = False
         self.latest = None
@@ -279,7 +282,7 @@ def bind_waiting_route(route, period, bounds):
     route.bind(SimpleNamespace(spec=spec), Context(spec, state_specs((side,)), 1 / period))
 
 
-def prepare_held_arm(session, arm, route, period):
+def prepare_held_arm(session, arm, route, period, *, cancel=None):
     from openarm_policy.contracts import Observation, SensorSample
 
     side = route.side
@@ -292,9 +295,11 @@ def prepare_held_arm(session, arm, route, period):
     reference = tuple(arm.targets[mid] for mid in range(1, 9))
     if session.cancelled():
         return None
-    route.begin(observe(0), commanded_joints=reference)
+    route.begin(observe(0), commanded_joints=reference, require_ready=cancel is not None)
     sequence = 0
     while not session.cancelled():
+        if cancel is not None and cancel.is_set():
+            return tuple(arm.targets[mid] for mid in range(1, 9))
         started = time.monotonic()
         sequence += 1
         step = route.step(observe(sequence))
@@ -354,6 +359,28 @@ def follow(session, profile, chain, *, open_arm=classic_right, side="right", vel
         origin = None
         while not session.cancelled():
             started = time.monotonic()
+            with session.lock:
+                correction = session.correction
+                session.correction = None
+            if correction is not None:
+                from openarm_policy.preparation import PreparationStartError
+
+                bind_waiting_route(correction, period, bounds)
+                try:
+                    target = prepare_held_arm(session, arm, correction, period, cancel=session.cancel_correction)
+                except PreparationStartError:
+                    outcome = "离等待位较远，请先回零。"
+                else:
+                    if target is None:
+                        return
+                    reference = np.asarray(target)
+                    aperture = reference[7]
+                    outcome = "已停止微调" if session.cancel_correction.is_set() else "已到等待位"
+                origin = None
+                await_release = True
+                with session.lock:
+                    session.correction_status = outcome
+                continue
             pose, grip, trigger, joystick = session.sample()
             if await_release:
                 await_release = grip or trigger
@@ -666,6 +693,31 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                     if message.type != web.WSMsgType.TEXT or message.data == "stop":
                         reason = ""
                         break
+                    if message.data.startswith("correct/"):
+                        from .pico_collection import waiting_stage
+
+                        preset = recorder.presets.get(message.data.removeprefix("correct/"), {}) if recorder else {}
+                        status = "无法微调等待位"
+                        if (preset.get("waiting_route") and not recorder.collection.status_snapshot()["episode_id"]):
+                            try:
+                                correction = waiting_stage(preset, correction=True)
+                                target_session = sessions[correction.side]
+                            except (ValueError, KeyError):
+                                pass
+                            else:
+                                with target_session.lock:
+                                    if (target_session.arm_ready.is_set() and not target_session.stopped
+                                            and target_session.correction_status != "running"):
+                                        target_session.cancel_correction.clear()
+                                        target_session.correction_status = "running"
+                                        target_session.correction = correction
+                                        status = "running"
+                        await socket.send_json({"correction": status})
+                        continue
+                    if message.data == "cancel-correction":
+                        for session in sessions.values():
+                            session.cancel_correction.set()
+                        continue
                     samples = decode_samples(message.data, sides)
                     received = True
                     for side, sample in samples.items():
@@ -678,12 +730,19 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                         recorder.set_tracking(side for side, session in sessions.items()
                                                if (session.arm_ready.is_set() or session.preparation_sampling.is_set())
                                                and not session.stopped)
-                    await socket.send_json({"arms": {
+                    reply = {"arms": {
                         side: session.stop_reason or "stopped" if session.stopped else
                         "ready" if session.arm_ready.is_set() else
                         "starting" if session.ready.is_set() else "waiting"
                         for side, session in sessions.items()
-                    }})
+                    }}
+                    for session in sessions.values():
+                        with session.lock:
+                            result = session.correction_status
+                            if result and result != "running":
+                                reply["correction"] = result
+                                session.correction_status = None
+                    await socket.send_json(reply)
             except ConnectionError:
                 pass
             except Exception as exc:

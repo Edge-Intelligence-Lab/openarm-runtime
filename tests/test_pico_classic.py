@@ -106,9 +106,18 @@ class ClassicAdapterTests(unittest.TestCase):
         session.submit((0, 0, 0, 0, 0, 0, 1), False)
         session.preparation = object()
         ready = (.1,) * 8
+        corrected = (.12,) * 8
+        correction = object()
         arm = Mock(base=dict.fromkeys(range(1, 9), 0.),
-                   states={j: SimpleNamespace(position=q) for j, q in enumerate(ready, 1)})
-        arm.track.side_effect = lambda _: session.stop()
+                    states={j: SimpleNamespace(position=q) for j, q in enumerate(ready, 1)})
+        def track(_):
+            if arm.track.call_count == 1:
+                session.correction = correction
+                session.correction_status = "running"
+            else:
+                session.stop()
+
+        arm.track.side_effect = track
         chain = SimpleNamespace(model=SimpleNamespace(lowerPositionLimit=np.full(7, -3.),
                                                       upperPositionLimit=np.full(7, 3.)),
                                 indices=np.arange(7), signs=np.ones(7), offsets=np.zeros(7))
@@ -122,11 +131,13 @@ class ClassicAdapterTests(unittest.TestCase):
             events.append("disable")
 
         with (patch("openarm_runtime.pico_classic.bind_waiting_route", side_effect=lambda *_: events.append("bind")),
-              patch("openarm_runtime.pico_classic.prepare_held_arm", return_value=ready) as prepare):
+              patch("openarm_runtime.pico_classic.prepare_held_arm", side_effect=[ready, corrected]) as prepare):
             follow(session, SimpleNamespace(rate_hz=20), chain, side="left", open_arm=opened)
-        self.assertIs(prepare.call_args.args[1], arm)
-        arm.track.assert_called_once_with(dict(enumerate(ready, 1)))
-        self.assertEqual(events, ["bind", "enable", "disable"])
+        self.assertEqual([call.args[1] for call in prepare.call_args_list], [arm, arm])
+        self.assertIs(prepare.call_args.args[2], correction)
+        self.assertEqual([call.args[0] for call in arm.track.call_args_list],
+                         [dict(enumerate(ready, 1)), dict(enumerate(corrected, 1))])
+        self.assertEqual(events, ["bind", "enable", "bind", "disable"])
 
     def test_runtime_preflight_gravity_and_verified_cleanup(self):
         profile, chain = Mock(), Mock()

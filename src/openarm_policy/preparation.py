@@ -26,12 +26,16 @@ class PreparationStep:
     arrival: dict | None = None
 
 
+class PreparationStartError(ValueError):
+    """The measured pose belongs to neither allowed starting region."""
+
+
 class FixedJointPreparation:
     def __init__(self, side, waypoints, *, velocity_rad_s=.25, acceleration_rad_s2=.75,
                  gripper_velocity_rad_s=.5, gripper_acceleration_rad_s2=1.,
                  settle_tolerance_rad=.015, settle_samples=5, settle_timeout_s=8.,
                  maximum_duration_s=120., start_reference_rad=None, start_tolerance_rad=.75,
-                 provenance=None, continuous_prefix=0):
+                 provenance=None, continuous_prefix=0, ready_correction_rad=None):
         if side not in ("left", "right") or not isinstance(waypoints, list) or not 1 <= len(waypoints) <= 32:
             raise ValueError("Preparation requires one selected arm and 1..32 waypoints")
         for key, value, upper in (("velocity", velocity_rad_s, .5), ("acceleration", acceleration_rad_s2, 5.),
@@ -72,6 +76,13 @@ class FixedJointPreparation:
                        for w in self.waypoints[:continuous_prefix])):
             raise ValueError("Continuous waypoints must hold the gripper and use joint arrival")
         self.continuous_prefix = continuous_prefix
+        if ready_correction_rad is not None and (
+                not finite(ready_correction_rad) or not settle_tolerance_rad <= ready_correction_rad <= .15
+                or len(self.waypoints) < 2
+                or self.waypoints[-2]["joints_rad"] != self.waypoints[-1]["joints_rad"]
+                or self.waypoints[-2]["gripper_rad"] is not None):
+            raise ValueError("Ready correction needs a bounded tolerance and a separate final gripper step")
+        self.ready_correction_rad = ready_correction_rad
         self.curve = None
         self.speed = (float(velocity_rad_s),)*7 + (float(gripper_velocity_rad_s),)
         self.acceleration = (float(acceleration_rad_s2),)*7 + (float(gripper_acceleration_rad_s2),)
@@ -86,7 +97,7 @@ class FixedJointPreparation:
                              settle_tolerance_rad=settle_tolerance_rad, settle_samples=settle_samples,
                              settle_timeout_s=settle_timeout_s, maximum_duration_s=maximum_duration_s,
                              start_reference_rad=self.start_reference, start_tolerance_rad=start_tolerance_rad,
-                             continuous_prefix=continuous_prefix)
+                              continuous_prefix=continuous_prefix, ready_correction_rad=ready_correction_rad)
         self.spec = None
         self.started = False
         self.finished = False
@@ -134,7 +145,7 @@ class FixedJointPreparation:
             self.feedback_reference(values)
         return values
 
-    def begin(self, observation, *, commanded_joints=None):
+    def begin(self, observation, *, commanded_joints=None, require_ready=False):
         if self.spec is None or self.started:
             raise RuntimeError("Bind once and use a fresh preparation per session")
         actual = self.measured(observation)
@@ -147,15 +158,21 @@ class FixedJointPreparation:
         # Already at the final posture? Skip the swing route, but still settle
         # and perform the final gripper action; never swing down again blindly.
         ready = self.waypoints[-1]["joints_rad"]
-        at_ready = max(abs(a-b) for a, b in zip(actual[:7], ready)) <= self.tolerance
+        ready_tolerance = self.ready_correction_rad or self.tolerance
+        at_ready = max(abs(a-b) for a, b in zip(actual[:7], ready)) <= ready_tolerance
+        if self.ready_correction_rad is not None and at_ready:
+            at_ready = max(abs(a-b) for a, b in zip(origin[:7], ready)) <= ready_tolerance
+        if require_ready and not at_ready:
+            raise PreparationStartError("Measured or commanded joints are outside the waiting-pose correction region")
         if (not at_ready and self.start_reference is not None
                 and max(abs(a-b) for a, b in zip(actual[:7], self.start_reference)) > self.start_tolerance):
             errors = [abs(a-b) for a, b in zip(actual[:7], self.start_reference)]
             joint = max(range(len(errors)), key=errors.__getitem__)
-            raise ValueError("Current pose is outside the declared preparation start region: "
-                             f"J{joint + 1} differs by {errors[joint]:.3f} rad "
-                             f"(limit {self.start_tolerance:.3f}); start near the reference pose")
-        self.index = len(self.waypoints)-1 if at_ready else 0
+            raise PreparationStartError("Current pose is outside the declared preparation start region: "
+                                        f"J{joint + 1} differs by {errors[joint]:.3f} rad "
+                                        f"(limit {self.start_tolerance:.3f}); start near the reference pose")
+        ready_index = len(self.waypoints) - (2 if self.ready_correction_rad is not None else 1)
+        self.index = ready_index if at_ready else 0
         self.origin = self.last = origin
         self.started_at = observation.captured_at
         self.started = True

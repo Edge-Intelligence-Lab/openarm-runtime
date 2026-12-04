@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from openarm_policy import Context, Observation, SensorSample, SimulatedRobot, PolicySession, ActionChunk
-from openarm_policy.preparation import FixedJointPreparation
+from openarm_policy.preparation import FixedJointPreparation, PreparationStartError
 
 
 def observation(values, now=10.):
@@ -82,6 +82,30 @@ class PreparationTests(unittest.TestCase):
         actual = (.05, -.05, 0, .15, 0, 0, 0, .02)
         self.assertTrue(stage.begin(observation(actual))["skipped_to_ready"])
         self.assertEqual(stage.step(observation(actual)).waypoint, "open")
+
+    def test_cylinder_near_ready_corrects_before_opening_without_replaying_lift(self):
+        from openarm_runtime.pico_collection import waiting_stage
+
+        task = json.loads((Path(__file__).resolve().parents[1] / "config/tasks/cylinder-upright.json").read_text())
+        ready = tuple(task["waiting_pose_rad"]["left"][:7])
+        actual = (ready[0] + .12, *ready[1:], 0.)
+        for correction in (False, True):
+            stage = waiting_stage(task, correction=correction)
+            self.bind(stage)
+            stage.begin(observation(actual), require_ready=correction)
+            step = stage.step(observation(actual))
+            self.assertEqual(step.values, actual)
+            step = stage.step(observation(actual, 10.05))
+            self.assertEqual(step.waypoint, "task_ready")
+            self.assertEqual(step.values[7], 0.)
+            self.assertGreaterEqual(step.values[0], ready[0])
+            self.assertLess(step.values[0], actual[0])
+        stage = waiting_stage(task, correction=True)
+        self.bind(stage)
+        with self.assertRaises(PreparationStartError):
+            stage.begin(observation((ready[0] + .2, *ready[1:], 0.)))
+        with self.assertRaises(PreparationStartError):
+            stage.begin(observation(actual), commanded_joints=(ready[0] + .2, *ready[1:], 0.), require_ready=True)
 
     def test_continuous_prefix_keeps_moving_through_waypoints_and_settles_before_gripper(self):
         stage = recipe(continuous_prefix=3)
