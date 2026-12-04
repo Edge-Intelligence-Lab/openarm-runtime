@@ -19,11 +19,13 @@
   [hidden] { display: none !important; }
   body { margin: 0; }
   main { max-width: 1040px; margin: 0 auto; padding: clamp(20px, 5vw, 56px); }
-  header { margin-bottom: 22px; }
-  header p { color: #8bdacf; font-weight: 700; margin: 0 0 8px; }
-  header a { display: inline-block; margin-top: 8px; color: #8bdacf; }
-  h1 { font-size: clamp(30px, 5vw, 48px); line-height: 1.15; margin: 0; }
-  .workspace { display: grid; grid-template-columns: 1fr .95fr; gap: 20px; }
+  .workspace {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px;
+    grid-template-areas: "control recording" "guide recording"; align-items: start;
+  }
+  .workspace:not(:has(#recording-panel)) { grid-template-areas: "control guide"; }
+  .control-panel { grid-area: control; }
+  .guide-panel { grid-area: guide; }
   section, figure { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; margin: 0; }
   section { padding: 22px; }
   .controls { display: grid; gap: 12px; }
@@ -48,32 +50,16 @@
     min-height: 52px; border: 1px solid var(--line); border-radius: 8px; padding: 10px;
     background: #11191e; color: #f3f6f8; font: inherit;
   }
-  figure { display: flex; flex-direction: column; align-self: start; overflow: hidden; }
-  figcaption { padding: 14px 18px; font-weight: 650; }
-  .preview {
-    display: grid; place-items: center; height: clamp(55px, 8vw, 106px);
-    position: relative; background: #101519; color: var(--muted);
-  }
-  .preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  .preview span { padding: 4px; font-size: .7rem; text-align: center; }
-  .preview img:not([hidden]) + span { display: none; }
-  .camera-previews { display: grid; grid-template-columns: 1fr 1.5fr 1fr; gap: 8px; padding: 0 10px 12px; }
-  .camera-previews figure { background: #11191e; border-radius: 8px; }
-  .camera-previews figcaption { padding: 6px 4px; text-align: center; font-size: 13px; }
-  .camera-options { display: grid; gap: 8px; margin-top: 14px; padding: 0 12px 12px; }
-  .camera-options label { display: flex; justify-content: space-between; margin: 0; align-items: center; }
-  .camera-options input { min-height: 34px; padding: 0; }
   body[data-passwordless] label:has(#token) { display: none; }
-  body[data-passwordless] .camera-options label { display: flex; }
-  .quick-keys { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 14px;
-                color: var(--muted); font-size: .82rem; }
-  .quick-keys span { display: inline-flex; align-items: center; gap: 6px; }
-  .quick-keys svg { width: 20px; height: 20px; color: #8bdacf; }
-  .controller-guide { display: block; width: min(100%, 340px); height: auto; margin: 12px auto 0; }
-  .controller-guide text { fill: var(--muted); font: 12px system-ui, sans-serif; }
-  .controller-guide .key { fill: #d8f7f2; font-weight: 700; }
-  .fine-print { color: var(--muted); font-size: .78rem; margin: 8px 0 0; }
-  #recording-panel { margin-top: 20px; background: var(--panel);
+  .controller-guide { display: block; width: min(100%, 400px); height: auto; margin: 0 auto; }
+  .controller-guide text { fill: #d8f7f2; font: 700 10px system-ui, sans-serif; text-anchor: middle; }
+  .controller-guide .hand { fill: var(--muted); font: 13px system-ui, sans-serif; }
+  .controller-guide .callout { fill: #e2edee; font: 600 18px system-ui, sans-serif; }
+  .controller-guide .leader { fill: none; stroke: #8bc6bf; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .controller-guide .anchor { fill: #8be2d2; }
+  .controller-guide .index-trigger { fill: #d9a776; stroke: #ffd3a9; }
+  .controller-guide .grip-trigger { fill: #518980; stroke: #8be2d2; }
+  #recording-panel { grid-area: recording; min-width: 0; background: var(--panel);
                      border: 1px solid var(--line); border-radius: 18px; }
   #recording-panel > summary { display: flex; align-items: center; justify-content: space-between;
                                gap: 12px; padding: 16px 22px; cursor: pointer; font-weight: 700; }
@@ -85,75 +71,79 @@
   #recording-panel small { color: var(--muted); font-weight: 400; margin-inline-start: 8px; }
   .recording-body { padding: 0 22px 16px; }
   .recording-body iframe { display: block; border: 0; width: 100%; height: 260px; }
-  @media (max-width: 670px) { .workspace { grid-template-columns: 1fr; } }
+  @media (max-width: 670px) {
+    .workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: "control" "recording" "guide"; }
+    .workspace:not(:has(#recording-panel)) { grid-template-areas: "control" "guide"; }
+  }
 </style>
 </head>
 <body>
 <main>
-  <header>
-    <p>OpenArm · PICO</p>
-    <h1>实机遥操</h1>
-  </header>
   <div class="workspace">
-    <section aria-label="遥操控制">
+    <section class="control-panel" aria-label="遥操控制">
       <label>连接密码 <input id="token" type="password" autocomplete="off"></label>
       <div class="controls">
         <button id="start">开始遥操 <span lang="en">Start</span></button>
         <button id="home" hidden>双臂回零</button>
         <button id="stop" disabled>停止 <span lang="en">Stop</span></button>
       </div>
-      <p id="status" role="status">待机 · 平视，松开握键</p>
-      <div class="quick-keys">
-        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>平视锁定朝向</span>
-        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M9 3h5a4 4 0 0 1 4 4v2l-3 11H9L6 9V7a4 4 0 0 1 3-4Z"/><path d="m5 10 2 6M2 13h3"/></svg>握住跟随 · 松开保持</span>
-      </div>
-      <p class="fine-print" id="home-note" hidden>回零前清空夹爪，确认双臂路径畅通。</p>
+      <p id="status" role="status" hidden></p>
     </section>
-    <section aria-label="相机窗口">
-      <div class="camera-previews">
-        <figure><figcaption>左腕</figcaption><div class="preview"><img id="camera-left" alt="左腕相机" hidden><span>未显示</span></div></figure>
-        <figure><figcaption>头部</figcaption><div class="preview"><img id="camera-head" alt="头部相机" hidden><span>未显示</span></div></figure>
-        <figure><figcaption>右腕</figcaption><div class="preview"><img id="camera-right" alt="右腕相机" hidden><span>未显示</span></div></figure>
-      </div>
-      <div class="camera-options">
-        <label>进入时显示相机 <input id="show-cameras" type="checkbox" checked></label>
-        <label>窗口初始大小 <input id="camera-scale" type="range" min=".55" max="1.35" value="1" step=".05"></label>
-      </div>
-      <svg class="controller-guide" viewBox="0 0 320 136" role="img" aria-labelledby="controller-title">
-        <title id="controller-title">右手柄示意，左手 X 对应 A、Y 对应 B。A/X 录制，长按 B/Y 退出。松开侧握键后用摇杆选菜单，扣扳机确认。</title>
-        <g fill="none" stroke="#607981" stroke-width="1.2">
-          <path d="M151 13c-23 2-34 19-33 38 1 15 8 24 16 31l8 36c3 14 25 15 31 1l11-34c14-8 22-19 22-35 0-22-17-40-39-38z" fill="#202f36"/>
-          <path d="M83 18h36l16 11M58 103h48l27-28M198 45h22l13-3M185 69h34l14 14"/>
-          <path d="M130 67c2 8 5 12 10 16" stroke="#8be2d2" stroke-width="4" stroke-linecap="round"/>
-          <circle cx="145" cy="37" r="14" fill="#294942" stroke="#8be2d2" stroke-width="1.8"/>
-          <circle cx="145" cy="37" r="8" fill="#8be2d2" stroke="none"/>
-          <circle cx="189" cy="45" r="9" fill="#11191e"/>
-          <circle cx="176" cy="69" r="9" fill="#11191e"/>
+    <!-- recording -->
+    <section class="guide-panel" aria-label="PICO 双手柄">
+      <svg class="controller-guide" viewBox="12 15 530 344" role="img" aria-labelledby="controller-title">
+        <title id="controller-title">PICO 4 Ultra 左右手柄。摇杆选菜单，食指扳机确认，中指握键按住跟随，长按左 Y 或右 B 退出。</title>
+        <defs>
+          <g id="controller-shape" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+            <path d="M135 110C107 110 96 125 88 150C80 169 72 179 69 196C63 232 55 269 36 298L115 290C137 264 149 234 151 207L171 154Z" fill="#202d34" stroke="#789099"/>
+            <path d="M158 188C133 172 126 149 130 122C134 92 160 73 195 73C232 73 260 98 260 131C260 157 244 176 219 186C201 197 204 217 201 247L198 300C197 315 187 326 173 326C158 326 150 317 147 303C141 279 138 251 138 227C138 208 143 196 158 188Z" fill="#263b45" stroke="#a1b9bf"/>
+            <path d="M238 178C240 188 236 201 225 211C219 217 213 217 209 211C205 205 209 195 215 189M220 216C221 226 215 237 206 245C200 254 194 256 191 250C188 244 195 231 198 225M204 250C200 257 196 268 189 269C183 270 182 262 187 254L193 244" fill="#202d34" stroke="#789099"/>
+            <path class="index-trigger" d="M222 185l12-6-2 12-11 9c-4 3-7-2-5-6z" stroke-dasharray="3 2"/>
+            <path class="grip-trigger" d="M207 212q4-4 10-1l-4 14q-3 6-9 3z"/>
+            <path d="M111 197C124 185 125 169 130 161C140 157 147 151 153 147C161 141 169 145 170 153C171 166 160 181 149 187L145 202" fill="#202d34" stroke="#91a7ad"/>
+            <path d="M143 156Q151 154 156 167M212 198Q223 190 231 201M196 235Q203 226 211 235" fill="none" stroke="#667f88"/>
+            <ellipse cx="179" cy="107" rx="13" ry="13" fill="#19282e" stroke="#8ab5b2"/>
+            <ellipse cx="179" cy="102" rx="10" ry="9" fill="#3a625f" stroke="#9addd3"/>
+            <g fill="#17272e" stroke="#8ba8ae">
+              <circle cx="209" cy="123" r="8"/><circle cx="191" cy="141" r="8"/>
+              <circle cx="149" cy="119" r="8"/>
+            </g>
+            <circle cx="160" cy="139" r="7" fill="#385d53" stroke="#8be2d2"/>
+          </g>
+        </defs>
+        <use href="#controller-shape"/>
+        <use href="#controller-shape" transform="translate(539 0) scale(-1 1)"/>
+        <path d="M146 116h6m-6 3h6m-6 3h6" stroke="#b3c8ca" stroke-width="1.2"/>
+        <circle cx="390" cy="119" r="3" fill="none" stroke="#b3c8ca" stroke-width="1.2"/>
+        <text x="209" y="127">Y</text><text x="191" y="145">X</text>
+        <text x="330" y="127">B</text><text x="348" y="145">A</text>
+        <g class="leader">
+          <path d="M179 87V59L156 42H102"/>
+          <path d="M330 112V63L356 42H433"/>
+          <path d="M208 222L146 258H25"/>
+          <path d="M313 190L384 221H521" stroke="#ffd3a9" stroke-dasharray="4 3"/>
         </g>
-        <text class="key" x="189" y="49" text-anchor="middle">B</text>
-        <text class="key" x="176" y="73" text-anchor="middle">A</text>
-        <text class="key" x="6" y="20">推摇杆</text>
-        <text x="6" y="37">微调夹爪</text>
-        <text x="6" y="107">侧握键</text>
-        <text x="238" y="42">Y / B 长按退出</text>
-        <text x="238" y="87">X / A 录制</text>
-        <text x="220" y="116">扳机确认菜单</text>
+        <g class="anchor">
+          <circle cx="179" cy="87" r="2.7"/><circle cx="330" cy="112" r="2.7"/>
+          <circle cx="208" cy="222" r="2.7"/><circle cx="313" cy="190" r="2.7" fill="#ffd3a9"/>
+        </g>
+        <text class="callout" x="102" y="35">摇杆选菜单</text>
+        <text class="callout" x="433" y="35">长按 Y / B 退出</text>
+        <text class="callout" x="100" y="250">中指握键 · 跟随</text>
+        <text class="callout" x="452" y="213">食指扳机 · 确认</text>
+        <text class="hand" x="169" y="345">左手</text><text class="hand" x="370" y="345">右手</text>
       </svg>
     </section>
   </div>
-  <!-- recording -->
 </main>
 <script type="module">
 import {createCameraWindows} from "/pico-windows.js";
 
 const start = document.querySelector("#start");
 const home = document.querySelector("#home");
-document.querySelector("#home-note").hidden = home.hidden;
 const stop = document.querySelector("#stop");
 const status = document.querySelector("#status");
-const showCameras = document.querySelector("#show-cameras");
-const scale = document.querySelector("#camera-scale");
-const images = new Map(["left", "head", "right"].map(name => [name, document.querySelector("#camera-" + name)]));
+const images = new Map(["left", "head", "right"].map(name => [name, new Image()]));
 const passwordless = document.body.hasAttribute("data-passwordless");
 const revision = document.querySelector('meta[name="pico-revision"]').content;
 const recordingPanel = document.querySelector("#recording-panel");
@@ -162,11 +152,6 @@ let recordingState;
 const autoTask = recordingFrame?.hasAttribute("data-auto-task");
 let taskLoaded;
 const initialTask = new Promise(resolve => { taskLoaded = resolve; });
-recordingPanel?.addEventListener("toggle", () => {
-  if (recordingPanel.open && !recordingFrame.hasAttribute("src")) {
-    recordingFrame.src = recordingFrame.dataset.src;
-  }
-});
 addEventListener("message", event => {
   if (!recordingFrame || event.origin !== location.origin || event.source !== recordingFrame.contentWindow) return;
   if (Number.isFinite(event.data?.recordingHeight)) {
@@ -177,11 +162,12 @@ addEventListener("message", event => {
     if (recordingState.loaded) taskLoaded();
   }
 });
-if (autoTask) recordingFrame.src = recordingFrame.dataset.src;
+if (recordingFrame) recordingFrame.src = recordingFrame.dataset.src;
 let active = null;
 
 function message(text, error = false) {
   status.textContent = text;
+  status.hidden = !text;
   status.dataset.tone = error ? "error" : "normal";
 }
 
@@ -190,7 +176,6 @@ function updateCameras(cameras, visible) {
     const show = visible && cameras.includes(name);
     if (show && !image.hasAttribute("src")) image.src = "/video/" + name;
     if (!show) image.removeAttribute("src");
-    image.hidden = !show;
   }
 }
 
@@ -346,13 +331,12 @@ start.onclick = async () => {
     const cameras = info.cameras ?? (info.camera ? ["head"] : []);
     const space = await session.requestReferenceSpace("local-floor").catch(() => session.requestReferenceSpace("local"));
     if (active !== state) return;
-    let cameraVisible = showCameras.checked;
+    let cameraVisible = true;
     const cameraOrder = ["head", "left", "right"].filter(name => cameras.includes(name));
     let cameraCount = 0;
     let nextCameraAt = Infinity;
     let armsReady = false;
-    const windows = createCameraWindows(session,
-      new Map(cameras.map(name => [name, images.get(name)])), Number(scale.value));
+    const windows = createCameraWindows(session, new Map(cameras.map(name => [name, images.get(name)])), 1);
     let headingHint = "";
     let lastHeadingHint = "";
     let headingHintUntil = 0;
@@ -385,7 +369,6 @@ start.onclick = async () => {
     let retryAt = Infinity;
     let retryDelay = 250;
     let socketDeadline = Infinity;
-    let recordingButton = true;
     let layoutPress;
     let layoutArmed = false;
     const reviewChoices = ["success", "failure", "discard"];
@@ -530,7 +513,6 @@ start.onclick = async () => {
           layoutPress = null;
           layoutArmed = true;
         }
-        const recordPressed = hands.some(controller => controller.gamepad.buttons[4]?.pressed);
         const post = data => recordingFrame?.contentWindow.postMessage(data, location.origin);
         const review = outcome => post({recordingReview: {outcome, episode: recording.episode}});
         const actions = waitingPhase === "pending" ? [
@@ -561,12 +543,6 @@ start.onclick = async () => {
         const gripsReleased = !hands.some(({gamepad}) => gamepad.buttons[1]?.pressed);
         const clicked = windows.selectAction(viewer, hands, actions, gripsReleased && !layoutHand);
         if (active !== state) return;
-        if (!clicked && waitingPhase === "done" && viewer && recordPressed && !recordingButton && !layoutHand && neutral) {
-          if (!recording?.reviewing && (recording?.start || recording?.finish)) {
-            post({recordingToggle: true});
-          }
-        }
-        recordingButton = !viewer || !hands.length || recordPressed;
         const paused = waitingPhase !== "done" || clicked || Boolean(layoutPress) || Boolean(recording?.reviewing);
         if (waitingPhase === "done" && viewer && now >= retryAt) void openControl(true);
         if (waitingPhase === "done" && state.socket && now >= socketDeadline) retryControl();
@@ -604,7 +580,6 @@ start.onclick = async () => {
           nextCameraAt = now + 500;
         }
         let badge = armsReady ? "遥操就绪" : "等待手柄";
-        let keys = "";
         if (waitingPhase === "homing") {
           badge = "正在回标定零位";
         } else if (waitingPhase === "moving") {
@@ -617,7 +592,6 @@ start.onclick = async () => {
           if (recording.active) badge = `录制中 ${Math.floor(recording.duration)} 秒 · 结束`;
           else if (recording.start) badge = `${recording.task} · 开始录制`;
           else badge = `${recording.task} · 等待就绪`;
-          if (recording.start || recording.finish) keys = "XA";
         }
         if (headingHint) {
           badge = headingHint;
@@ -625,7 +599,7 @@ start.onclick = async () => {
           headingHintUntil = now + 2000;
           lastHeadingHint = badge;
         } else if (now < headingHintUntil) badge = lastHeadingHint;
-        windows.render(viewer, now, badge, recording?.active, keys, actions, cameraVisible);
+        windows.render(viewer, now, badge, recording?.active, "", actions, cameraVisible);
         session.requestAnimationFrame(frame);
       } catch (error) {
         finish(state, error.message, true);

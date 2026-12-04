@@ -10,13 +10,7 @@
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   body { margin: 0; font-size: .95rem; }
-  .states, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-  .states { padding: 9px 0; border-block: 1px solid var(--line); gap: 4px 16px; }
-  .pill { font-size: .79rem; color: var(--muted); }
-  [data-tone="ok"] { color: var(--mint); }
-  [data-tone="recording"] { color: #ffb8b1; }
-  .layout { margin-top: 14px; }
-  .muted, label, summary { color: var(--muted); }
+  .muted, label { color: var(--muted); }
   label { display: grid; gap: 4px; margin-bottom: 12px; }
   input, select, button { min-height: 44px; border: 1px solid var(--line); border-radius: 8px;
                          padding: 8px 12px; background: #11191e; color: inherit; font: inherit; }
@@ -27,12 +21,14 @@
   :focus-visible { outline: 2px solid #f7ca78; outline-offset: 2px; }
   #message { overflow-wrap: anywhere; }
   #error { color: #ffb8b1; }
-  details { margin-top: 16px; }
-  ul { padding-left: 20px; }
   .task-layout { display: grid; align-items: start; gap: 16px; }
   .field-title { display: block; margin: 0 0 7px; color: var(--muted); font-size: .86rem; }
   .task-layout label { display: block; margin: 0; }
-  .task-layout select { width: 100%; }
+  .task-layout select {
+    width: 100%; appearance: none; padding-inline-end: 36px;
+    background: #11191e url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' fill='none' stroke='%23b6c3cd' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 14px center;
+  }
+  #preset:focus-visible { outline-color: var(--mint); outline-offset: -2px; }
   .stream-list { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); }
   .stream-list li { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between;
                     gap: 3px 12px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: .88rem; }
@@ -44,11 +40,11 @@
   .record-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
   #message { margin: 0; flex: 1 1 200px; font-size: .88rem; }
   #message:empty { display: none; }
-  #xr-tip { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; font-size: .8rem; }
-  #xr-tip svg { width: 44px; height: 26px; color: var(--mint); }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+  .history { margin-top: 20px; }
+  .history h2 { margin: 0 0 6px; font-size: .95rem; }
+  #history-summary { margin: 0 0 8px; color: var(--muted); font-size: .8rem; }
   #review { margin-top: 16px; }
-  #streams { margin: 8px 0 0; font-size: .82rem; }
-  #stream-details > summary { cursor: pointer; font-size: .82rem; }
   button.primary:disabled { background: #28353a; color: #a9bcc1; border-color: #3a4b50; opacity: 1; }
   @media (min-width: 560px) {
     .task-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 26px; }
@@ -63,11 +59,6 @@
   </form>
   <p id="error" role="alert" hidden></p>
   <div id="workspace" hidden>
-    <div class="states" aria-label="当前状态">
-      <span class="pill" id="tracking">遥操 · —</span>
-      <span class="pill" id="recording">录制 · —</span>
-      <span class="pill" id="health">数据 · —</span>
-    </div>
     <div class="layout">
       <section aria-label="录制和验收">
         <div class="task-layout">
@@ -77,15 +68,7 @@
             <ul id="selection" class="stream-list" aria-labelledby="stream-title"></ul>
           </div>
         </div>
-        <p id="xr-tip" class="muted" hidden>
-          <svg viewBox="0 0 44 26" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-            <circle cx="11" cy="13" r="9"/><circle cx="33" cy="13" r="9"/>
-            <text x="11" y="17" text-anchor="middle" fill="currentColor" stroke="none" font-size="11">X</text>
-            <text x="33" y="17" text-anchor="middle" fill="currentColor" stroke="none" font-size="11">A</text>
-          </svg>
-          <span>左 X / 右 A · 开始或结束</span>
-        </p>
-        <div class="record-actions">
+        <div class="record-actions" id="record-actions" hidden>
           <button id="finish" hidden>结束录制</button>
           <p id="message" class="muted" role="status"></p>
         </div>
@@ -100,7 +83,11 @@
             <button id="discard">弃用 · 重采</button>
           </div>
         </div>
-        <details id="stream-details"><summary>所有数据流</summary><ul id="streams"></ul></details>
+        <section class="history" aria-labelledby="history-title">
+          <h2 id="history-title">已有示范</h2>
+          <p id="history-summary">正在读取…</p>
+          <ul id="history-list" class="stream-list" aria-label="最近 10 条示范" hidden></ul>
+        </section>
       </section>
     </div>
   </div>
@@ -109,14 +96,19 @@
 const get = id => document.getElementById(id);
 const streamNames = {"robot/left": "左臂运动", "robot/right": "右臂运动", "camera/head": "头部相机",
   "camera/left": "左腕相机", "camera/right": "右腕相机",
-  "camera/left_wrist": "左腕相机", "camera/right_wrist": "右腕相机"};
-const labels = {idle: "待机", ready: "待机", recording: "录制中", draining: "写入中",
-                review: "待验收", incomplete: "数据不完整", closed: "已关闭"};
+  "camera/left_wrist": "左腕相机", "camera/right_wrist": "右腕相机",
+  "tactile/left_pad_1": "左夹爪指垫 1", "tactile/left_pad_2": "左夹爪指垫 2",
+  "tactile/right_pad_1": "右夹爪指垫 1", "tactile/right_pad_2": "右夹爪指垫 2"};
 let status = null;
 let initialSelection = true;
 let busy = false;
 let connected = false;
 let commandVersion = 0;
+let historyVersion = 0;
+let historyPreset = null;
+const historyLabels = {success: "成功", failure: "失败", interrupted: "中断", pending: "待验收",
+  discarded: "已弃用", incomplete: "不完整"};
+const historyDate = new Intl.DateTimeFormat("zh-CN", {dateStyle: "short", timeStyle: "short"});
 
 function error(message) {
   get("error").textContent = message;
@@ -137,39 +129,37 @@ function online(stream) {
   return stream.age_s !== null && stream.age_s >= 0 && stream.age_s <= stream.max_age_s;
 }
 
+function streamHealth(name, stream, tracked, active) {
+  if (online(stream)) return ["在线", "ok"];
+  if (name.startsWith("robot/") && !active && !tracked.includes(name.split("/")[1])) {
+    return ["可用", "ok"];
+  }
+  return ["未就绪", ""];
+}
+
 function render() {
   const state = status?.state;
   const active = state === "recording" || state === "draining";
   const reviewing = state === "review" || state === "incomplete";
   const streams = Object.entries(status?.streams || {});
   const preset = status?.presets[get("preset").value];
+  if (status && historyPreset !== get("preset").value) void refreshHistory();
   const selected = preset?.streams || [];
   const required = streams.filter(([name, stream]) => selected.includes(name) && stream.required);
   const fresh = required.filter(([, stream]) => online(stream)).length;
   const tracked = status?.tracking || [];
   const tracking = selected.filter(name => name.startsWith("robot/")).every(name => tracked.includes(name.split("/")[1]));
   const ready = Boolean(preset && tracking && fresh === required.length);
-  get("tracking").textContent = `遥操 · ${tracked.length ? tracked.map(side => side === "left" ? "左臂" : "右臂").join("、") + "就绪" : status ? "等待 PICO" : "连接中断"}`;
-  get("tracking").dataset.tone = tracked.length ? "ok" : "";
-  get("recording").textContent = `录制 · ${labels[state] || "未知"}${active ? `  ${status.duration_s.toFixed(1)} 秒` : ""}`;
-  get("recording").dataset.tone = active ? "recording" : "";
-  get("health").textContent = preset ? `${fresh}/${required.length} 路就绪` : "";
-  get("health").hidden = !preset;
-  get("health").dataset.tone = ready ? "ok" : "";
   get("preset").disabled = active || reviewing || busy;
   get("selected-streams").hidden = !selected.length;
-  get("xr-tip").hidden = !preset || active || reviewing;
+  get("record-actions").hidden = Boolean(status && !active && !reviewing);
   get("finish").hidden = !active;
   get("finish").disabled = busy || state === "draining";
   get("review").hidden = !reviewing;
   get("save").disabled = busy || state !== "review" || !get("outcome").value;
   get("discard").disabled = busy;
-  get("message").textContent = !status ? "等待来自 Runtime 的状态。" :
-    active || reviewing ? status.message :
-    !Object.keys(status.presets).length ? "尚未配置录制预设。" :
-    !preset ? "选择预设后，这里会显示本条要保存的数据。" :
-    ready ? (status.message === "待机" ? "" : status.message) :
-    tracking ? "等待预设中的数据流上线。" : "等待预设中的机械臂就绪。";
+  get("message").textContent = !status ? "录制状态暂不可用。" :
+    active || reviewing ? status.message : "";
   get("selection").replaceChildren(...selected.map(name => {
     const row = document.createElement("li");
     const count = status.sample_counts[name];
@@ -178,15 +168,10 @@ function render() {
     label.textContent = streamNames[name] || name;
     const detail = document.createElement("span");
     detail.className = "stream-status";
-    const fresh = online(status.streams[name]);
-    detail.dataset.tone = fresh ? "ok" : "";
-    detail.textContent = `${fresh ? "在线" : "等待"}${progress}`;
+    const [health, tone] = streamHealth(name, status.streams[name], tracked, active);
+    detail.dataset.tone = tone;
+    detail.textContent = `${health}${progress}`;
     row.append(label, detail);
-    return row;
-  }));
-  get("streams").replaceChildren(...streams.map(([name, stream]) => {
-    const row = document.createElement("li");
-    row.textContent = `${streamNames[name] || name} · ${selected.includes(name) ? "会保存" : "不保存"} · ${online(stream) ? "在线" : "未就绪"}`;
     return row;
   }));
   parent.postMessage({recordingState: {
@@ -198,6 +183,43 @@ function render() {
     finish: state === "recording" && !busy, active, reviewing,
     duration: status?.duration_s ?? 0, task: preset?.task || ""
   }}, location.origin);
+}
+
+async function refreshHistory() {
+  const key = get("preset").value;
+  const version = ++historyVersion;
+  if (key !== historyPreset) {
+    historyPreset = key;
+    get("history-summary").textContent = "正在读取…";
+    get("history-list").hidden = true;
+  }
+  try {
+    const data = await request(`/record/history?preset=${encodeURIComponent(key)}`);
+    if (version !== historyVersion) return;
+    const breakdown = Object.entries(historyLabels).filter(([name]) => data.counts[name] > 0)
+      .map(([name, label]) => `${label} ${data.counts[name]}`);
+    get("history-summary").textContent = data.total
+      ? [`共 ${data.total} 条`, ...breakdown, ...(data.total > data.episodes.length ? ["显示最近 10 条"] : [])].join(" · ")
+      : "暂无录制";
+    const list = get("history-list");
+    list.replaceChildren(...data.episodes.map(episode => {
+      const row = document.createElement("li");
+      row.title = episode.id;
+      const label = document.createElement("span");
+      const when = historyDate.format(episode.timestamp_ms);
+      label.textContent = key ? when : `${episode.task || "未命名任务"} · ${when}`;
+      const detail = document.createElement("span");
+      detail.className = "muted";
+      detail.textContent = `${historyLabels[episode.outcome]} · ${episode.duration_s.toFixed(1)} 秒`;
+      row.append(label, detail);
+      return row;
+    }));
+    list.hidden = !data.episodes.length;
+  } catch {
+    if (version !== historyVersion) return;
+    get("history-summary").textContent = "暂时无法读取已有示范";
+    get("history-list").hidden = true;
+  }
 }
 
 function apply(data) {
@@ -226,6 +248,7 @@ async function command(action, payload = {}) {
   render();
   try {
     apply(await request(`/record/${action}`, {...payload, episode_id: status?.episode_id}));
+    if (action !== "start") void refreshHistory();
     error("");
   } catch (exc) {
     error(exc.message);
@@ -284,6 +307,9 @@ if (document.body.hasAttribute("data-passwordless")) {
   }).catch(() => {});
 }
 refresh();
+setInterval(() => {
+  if (connected && !document.hidden) void refreshHistory();
+}, 5000);
 new ResizeObserver(([entry]) => {
   parent.postMessage({recordingHeight: Math.ceil(entry.contentRect.height) + 6}, location.origin);
 }).observe(document.querySelector("main"));

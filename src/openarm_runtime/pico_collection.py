@@ -5,6 +5,7 @@ from hmac import compare_digest
 from importlib.resources import files
 import json
 import math
+from pathlib import Path
 
 from .joints import JOINT_LIMITS
 
@@ -162,12 +163,63 @@ class PicoCollection:
                 return web.json_response({"error": str(exc)}, status=409, headers=headers)
             return await status(request)
 
+        async def history(request):
+            if not authenticated(request, token):
+                raise web.HTTPForbidden()
+            key = request.query.get("preset", "")
+            if key and key not in self.presets:
+                raise web.HTTPBadRequest()
+            data = await asyncio.to_thread(episode_history, self.collection.root, key, self.presets.get(key))
+            return web.json_response(data, headers=headers)
+
         app.add_routes([web.get("/record/panel", panel), web.get("/record/status", status),
+                        web.get("/record/history", history),
                         web.post("/record/{action}", command)])
 
 
 def authenticated(request, token):
     return token is None or compare_digest(request.cookies.get("pico_video", "").encode(), token.encode())
+
+
+def episode_history(root, key, preset):
+    """List finalized episodes from metadata only; never read their payloads."""
+    totals = dict(success=0, failure=0, interrupted=0, pending=0, discarded=0, incomplete=0)
+    episodes = []
+    for path in Path(root).iterdir():
+        if not path.is_dir() or path.is_symlink():
+            continue
+        try:
+            manifest = json.loads((path / "manifest.json").read_text())
+            state = manifest["state"]
+            if manifest.get("schema") != "openarm.collection/1" or state not in ("review", "incomplete"):
+                continue
+            meta = manifest["metadata"]
+            task = meta.get("task", "")
+            if preset and (meta.get("preset") != key if meta.get("preset") else task != preset["task"]):
+                continue
+            try:
+                review = json.loads((path / "review.json").read_text())
+            except FileNotFoundError:
+                review = None
+            if state == "incomplete":
+                outcome = "incomplete"
+            elif review is None:
+                outcome = "pending"
+            elif review.get("accepted") is True and review.get("outcome") in ("success", "failure", "interrupted"):
+                outcome = review["outcome"]
+            else:
+                outcome = "discarded"
+            timestamp = manifest["wall_time_ns"] // 1_000_000
+            duration = manifest["ended_at"] - manifest["started_at"]
+            if not math.isfinite(duration):
+                continue
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        totals[outcome] += 1
+        episodes.append(dict(id=path.name, task=task, outcome=outcome,
+                             timestamp_ms=timestamp, duration_s=duration))
+    episodes.sort(key=lambda entry: (entry["timestamp_ms"], entry["id"]), reverse=True)
+    return dict(total=sum(totals.values()), counts=totals, episodes=episodes[:10])
 
 
 def load_presets(path):

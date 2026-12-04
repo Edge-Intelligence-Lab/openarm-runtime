@@ -130,10 +130,9 @@ arms can be controlled or which cameras can be previewed. No operator name is sa
 - **PICO:** open `/`. A task supplied with `--task` is already selected, even
   with **示范录制** collapsed. For a legacy list of presets, expand the panel
   and select a task before entering immersive mode. Recording still begins
-  only when you choose to start it. With
-  both grips and triggers released, press left **X** or right **A** to start or
-  finish recording. In the headset menu, tilt either thumbstick to select
-  a review outcome and press the index trigger to confirm. Hold **Y/B** to leave immersive mode when not
+  only when you choose to start it. Release both grips, then use either
+  thumbstick to select start, finish, or a review outcome in the headset menu
+  and press the index trigger to confirm. Hold **Y/B** to leave immersive mode when not
   recording, or use the headset's system exit. The same page also allows review
   outside immersive mode. Ending the control session mid-recording invalidates
   that episode.

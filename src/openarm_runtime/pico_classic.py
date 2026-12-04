@@ -472,7 +472,7 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
         page = page.replace('<button id="home" hidden>', '<button id="home">', 1)
     if recorder is not None:
         page = page.replace('<!-- recording -->', '''
-    <details id="recording-panel">
+    <details id="recording-panel" open>
       <summary><span>示范录制 <small>按任务预设采集</small></span></summary>
       <div class="recording-body">
         <iframe title="示范录制" data-src="/record/panel"></iframe>
