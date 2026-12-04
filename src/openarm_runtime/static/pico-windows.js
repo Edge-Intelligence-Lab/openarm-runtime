@@ -72,6 +72,10 @@ export function createCameraWindows(session, streams, initialScale, layout) {
   gl.deleteShader(fragment);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("无法初始化相机画面");
   gl.useProgram(program);
+  // Keep rounded canvas edges premultiplied during texture filtering and XR composition.
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   const buffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-.5,-.5, .5,-.5, -.5,.5, .5,.5]), gl.STATIC_DRAW);
@@ -259,7 +263,7 @@ export function createCameraWindows(session, streams, initialScale, layout) {
     const glass = context.createLinearGradient(0, 82, 0, 166);
     glass.addColorStop(0, "#363432");
     glass.addColorStop(1, "#201f1e");
-    if (actions.length) pill(context, center - width / 2, 82, width, size + 16, glass, "#ffffff29");
+    if (actions.length) pill(context, center - width / 2, 82, width, size + 16, glass);
     actions.forEach(([label, , disabled, id], index) => {
       const focused = index === focusedAction;
       const x = center + (index - (actions.length - 1) / 2) * spacing;
