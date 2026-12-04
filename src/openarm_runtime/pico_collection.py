@@ -186,7 +186,8 @@ def validate_presets(presets, available):
     for key, preset in presets.items():
         required = {"task", "streams"}
         if (not key.strip() or len(key) > 100 or not isinstance(preset, dict)
-                or not required <= preset.keys() or preset.keys() - required - {"waiting_pose_rad", "waiting_route"}):
+                or not required <= preset.keys()
+                or preset.keys() - required - {"waiting_pose_rad", "waiting_route", "preview"}):
             raise ValueError(f"Invalid recording preset: {key}")
         task = text(preset, "task", 200)
         streams = preset["streams"]
@@ -196,6 +197,8 @@ def validate_presets(presets, available):
                 or not any(name.startswith("robot/") for name in streams)):
             raise ValueError(f"Preset {key} requires configured, unique streams and at least one arm: {streams}")
         result[key] = {"task": task, "streams": streams}
+        if "preview" in preset:
+            result[key]["preview"] = validate_preview(key, preset["preview"], streams, available)
         if "waiting_pose_rad" in preset:
             pose = preset["waiting_pose_rad"]
             arms = {name.split("/")[1] for name in streams if name.startswith("robot/")}
@@ -211,6 +214,28 @@ def validate_presets(presets, available):
             waiting_stage(preset)
             result[key]["waiting_route"] = preset["waiting_route"]
     return result
+
+
+def validate_preview(key, preview, streams, available):
+    """Validate preview groups independently of recording stream order."""
+    if not isinstance(preview, dict) or not preview or preview.keys() - {"left", "center", "right"}:
+        raise ValueError(f"Preset {key}: preview must define left, center or right groups")
+    used = set()
+    for position, group in preview.items():
+        if not isinstance(group, dict) or not group or group.keys() - {"camera", "tactile"}:
+            raise ValueError(f"Preset {key}: invalid preview group {position}")
+        tactile = group.get("tactile", [])
+        if not isinstance(tactile, list) or ("tactile" in group and not tactile):
+            raise ValueError(f"Preset {key}: preview tactile must list streams in display order")
+        entries = [("tactile/", "xyz_counts", name) for name in tactile]
+        if "camera" in group:
+            entries.append(("camera/", "bgr8", group["camera"]))
+        for prefix, encoding, name in entries:
+            if (not isinstance(name, str) or not name.startswith(prefix) or name not in streams
+                    or available[name].get("encoding") != encoding or name in used):
+                raise ValueError(f"Preset {key}: invalid or duplicate preview stream {name!r}")
+            used.add(name)
+    return preview
 
 
 def waiting_stage(preset):
