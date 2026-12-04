@@ -27,6 +27,16 @@ POSE = json.dumps({"pose": [0, 0, 0, 0, 0, 0, 1], "grip": False, "trigger": Fals
 
 
 class StartupProfileTests(unittest.TestCase):
+    def test_launch_task_overrides_legacy_preset_without_changing_deployment(self):
+        parser = ArgumentParser()
+        parser.add_argument("--config", type=Path)
+        configure(parser)
+        args = parser.parse_args(["--profile", "deployment.json", "--task", "config/tasks/cylinder-upright.json"])
+        data = {"collection_profile": "collection.json", "recording_presets": "old.json"}
+        options = startup_options(args, data)
+        self.assertEqual(options.recording_presets, Path("config/tasks/cylinder-upright.json").resolve())
+        self.assertEqual(data["recording_presets"], "old.json")
+
     def test_single_deployment_resolves_embedded_profiles_and_removes_staged_secrets(self):
         from openarm_runtime.pico_deployment import deployment_options
 

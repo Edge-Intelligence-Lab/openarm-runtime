@@ -683,6 +683,7 @@ def configure(parser):
                           help="Own acquisition devices and enable recording on the PICO page")
     parser.add_argument("--recording-presets", type=Path,
                         help="JSON file defining named tasks and the streams to save")
+    parser.add_argument("--task", type=Path, help="Select a task JSON for this run")
     parser.add_argument("--host")
     parser.add_argument("--port", type=int)
     parser.add_argument("--smoke", action="store_true", help="Check installation without opening devices")
@@ -714,6 +715,13 @@ def startup_options(args, data=None):
             elif name in switches and type(value) is not bool:
                 raise ValueError(f"{name} must be a JSON boolean")
             values[name] = value
+    task = values.get("task")
+    if task is not None:
+        if args.recording_presets is not None:
+            raise ValueError("Choose --task or --recording-presets, not both")
+        if values["collection_profile"] is None:
+            raise ValueError("--task requires a collection profile")
+        values["recording_presets"] = task.expanduser().resolve()
     if values["host"] is None:
         values["host"] = "127.0.0.1"
     if values["port"] is None:

@@ -60,9 +60,8 @@ with `--profile` instead of individual flags. Its fields are:
 - `gravity_profiles`: left/right keys with the contents of each arm's gravity
   JSON. `ik_profile` contains the left/right IK definitions.
 - `collection_profile`: recording settings, with an inline `cameras` array
-  instead of `video_profile`. Set `task_profile` to `tasks/cylinder-upright.json`
-  in a deployment file under `config/`. To switch tasks, point it at another
-  task JSON and restart the service.
+  instead of `video_profile`. Choose the task at launch with `--task`; paths
+  passed on the command line are relative to the working directory.
 - `pico`: the listener's `host` and optional `port`, plus `tls` with `cert`
   and `key` as PEM strings. On the lab LAN, omit `tls.token` for passwordless
   operation. To require a connection password, set `tls.token`; HTTPS is used
@@ -81,7 +80,8 @@ the private file over an authenticated channel. The CA signing key is not
 needed at runtime. Use `--smoke` to validate without opening devices.
 
 ```sh
-python3 examples/pico-classic/launch.py config/deployment.local.json
+python3 examples/pico-classic/launch.py config/deployment.local.json \
+  --task config/tasks/cylinder-upright.json
 ```
 
 The cameras are optional. Use `--left-wrist-camera` and `--right-wrist-camera`

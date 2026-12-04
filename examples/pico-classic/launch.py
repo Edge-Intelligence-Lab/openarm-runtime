@@ -36,6 +36,7 @@ def ensure_can(deployment):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("deployment", type=Path)
+    parser.add_argument("--task", type=Path, help="Task JSON to load for this run")
     parser.add_argument("--smoke", action="store_true")
     args = parser.parse_args()
     profile = args.deployment.expanduser().resolve()
@@ -45,6 +46,10 @@ def main():
     if not isinstance(deployment, dict) or deployment.get("schema") not in (
             "openarm.deployment/1", "openarm.pico-deployment/1"):
         parser.error("Expected an openarm.deployment/1 file")
+    if args.task is not None:
+        args.task = args.task.expanduser().resolve()
+        if not args.task.is_file():
+            parser.error(f"Task file not found: {args.task}")
     if not args.smoke:
         try:
             ensure_can(deployment)
@@ -54,6 +59,8 @@ def main():
     source = Path(__file__).resolve().parents[2] / "src"
     env = {**os.environ, "PYTHONPATH": str(source)}
     command = [str(python), "-m", "openarm_runtime", "pico-classic", "--profile", str(profile)]
+    if args.task is not None:
+        command.extend(["--task", str(args.task)])
     if args.smoke:
         command.append("--smoke")
     os.execve(python, command, env)
