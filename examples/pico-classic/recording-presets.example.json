@@ -1,0 +1,6 @@
+{
+  "cylinder-upright": {
+    "task": "圆柱扶正",
+    "streams": ["robot/left", "camera/left", "camera/head"]
+  }
+}

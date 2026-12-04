@@ -122,12 +122,12 @@ class Episode:
                                 "sha256": hashlib.sha256((self.path / name).read_bytes()).hexdigest()}
                     record = dict(stream=stream, sequence=sequence, timestamp=timestamp, data=plain(data))
                     file.write(json.dumps(record, allow_nan=False, separators=(",", ":")) + "\n")
-                    stat = self.stats.setdefault(stream, dict(count=0, gaps=0, first_at=timestamp, max_gap_s=0))
-                    if previous:
-                        stat["gaps"] += max(0, sequence - stat["last_sequence"] - 1)
-                        stat["max_gap_s"] = max(stat["max_gap_s"], timestamp - stat["last_at"])
-                    stat.update(count=stat["count"] + 1, last_at=timestamp, last_sequence=sequence)
                     with self.lock:
+                        stat = self.stats.setdefault(stream, dict(count=0, gaps=0, first_at=timestamp, max_gap_s=0))
+                        if previous:
+                            stat["gaps"] += max(0, sequence - stat["last_sequence"] - 1)
+                            stat["max_gap_s"] = max(stat["max_gap_s"], timestamp - stat["last_at"])
+                        stat.update(count=stat["count"] + 1, last_at=timestamp, last_sequence=sequence)
                         self.bytes -= size
                     index += 1
                 file.flush()

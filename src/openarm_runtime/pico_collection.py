@@ -1,0 +1,196 @@
+"""Laptop recording console for the existing PICO control and capture owners."""
+
+import asyncio
+from hmac import compare_digest
+from importlib.resources import files
+import json
+
+
+class PicoCollection:
+    def __init__(self, collection, sides, presets=None):
+        self.collection = collection
+        self.tracking = set()
+        self.generations = dict.fromkeys(sides, 0)
+        self.cameras = {}
+        for view, names in (("head", ("head",)), ("left", ("left", "left_wrist")),
+                            ("right", ("right", "right_wrist"))):
+            for name in names:
+                stream = f"camera/{name}"
+                if collection.streams.get(stream, {}).get("encoding") == "bgr8":
+                    self.cameras[view] = stream
+                    break
+        from . import __version__
+
+        collection.context.update(input_source="pico", runtime_version=__version__, sides=list(sides),
+                                  joint_order=[f"{side}/j{i}" for side in sides for i in range(1, 9)])
+        for side in sides:
+            collection.register(f"robot/{side}", encoding="mit_exchange",
+                                timestamp_semantics="dispatch_started")
+        self.presets = validate_presets(presets, collection.streams)
+
+    def observe(self, side, event):
+        self.collection.emit(f"robot/{side}", event["dispatch_started_at"], event)
+
+    def set_tracking(self, sides):
+        collection = self.collection
+        sides = set(sides)
+        with collection.lock:
+            lost = self.tracking.difference(sides)
+            for side in lost:
+                self.generations[side] += 1
+            episode = collection.episode
+            if episode is not None and not episode.stop.is_set() and any(
+                    f"robot/{side}" in episode.manifest["streams"] for side in lost):
+                episode.fail("参与录制的机械臂控制中断")
+            self.tracking = sides
+            collection.ready = bool(sides)
+
+    def start(self, key):
+        if key not in self.presets:
+            raise ValueError("请先选择录制预设")
+        preset = self.presets[key]
+        sides = [name.split("/")[1] for name in preset["streams"] if name.startswith("robot/")]
+        with self.collection.lock:
+            if not self.tracking.issuperset(sides):
+                raise RuntimeError("等待预设中的机械臂就绪")
+            generations = [self.generations[side] for side in sides]
+        self.collection.start(preset["task"], streams=preset["streams"], context={
+            "preset": key, "sides": sides,
+            "joint_order": [f"{side}/j{i}" for side in sides for i in range(1, 9)],
+        })
+        with self.collection.lock:
+            if generations != [self.generations[side] for side in sides] and self.collection.episode is not None:
+                self.collection.episode.fail("参与录制的机械臂控制中断")
+
+    async def video(self, request, name, token):
+        from aiohttp import web
+
+        if name not in self.cameras or not authenticated(request, token):
+            raise web.HTTPNotFound()
+        import cv2
+
+        stream = self.cameras[name]
+
+        def encode(frame):
+            image = frame.image
+            height, width = image.shape[:2]
+            limit = 640 if name == "head" else 480
+            if width > limit:
+                image = cv2.resize(image, (limit, round(height * limit / width)), interpolation=cv2.INTER_AREA)
+            ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 75])
+            return encoded.tobytes() if ok else None
+
+        response = web.StreamResponse(headers={"Content-Type": "multipart/x-mixed-replace; boundary=frame",
+                                               "Cache-Control": "no-store"})
+        await response.prepare(request)
+        previous = None
+        try:
+            while request.transport is not None and not request.transport.is_closing():
+                latest = self.collection.previews.get(stream)
+                if latest is not None and latest[1] != previous:
+                    frame, previous = latest
+                    encoded = await asyncio.to_thread(encode, frame)
+                    if encoded is not None:
+                        await response.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + encoded + b"\r\n")
+                await asyncio.sleep(1 / (12 if name == "head" else 8))
+        except ConnectionError:
+            pass
+        return response
+
+    def add_routes(self, app, token, passwordless):
+        from aiohttp import web
+
+        page = files("openarm_runtime").joinpath("static/pico-record.html").read_text(encoding="utf-8")
+        if passwordless:
+            page = page.replace("<body>", "<body data-passwordless>", 1)
+        headers = {"Cache-Control": "no-store"}
+        commands = asyncio.Lock()
+
+        async def index(request):
+            html = page
+            if request.query.get("embedded") == "1":
+                html = page.replace("<body", "<body data-embedded", 1)
+            return web.Response(text=html, content_type="text/html", headers=headers)
+
+        async def status(request):
+            if not authenticated(request, token):
+                raise web.HTTPForbidden()
+            with self.collection.lock:
+                snapshot = self.collection.status_snapshot()
+                tracking = sorted(self.tracking)
+                episode = self.collection.episode
+                counts = {}
+                if episode is not None:
+                    with episode.lock:
+                        counts = {name: episode.stats.get(name, {}).get("count", 0)
+                                  for name in episode.manifest["streams"]}
+            return web.json_response({**snapshot, "cameras": self.cameras, "tracking": tracking,
+                                      "presets": self.presets, "sample_counts": counts}, headers=headers)
+
+        async def command(request):
+            if (not authenticated(request, token)
+                    or request.headers.get("Origin") != f"https://{request.host}"):
+                raise web.HTTPForbidden()
+            try:
+                data = await request.json()
+                if not isinstance(data, dict):
+                    raise ValueError("无效的录制请求")
+                action = request.match_info["action"]
+                async with commands:
+                    if action == "start":
+                        await asyncio.to_thread(self.start, text(data, "preset", 100))
+                    else:
+                        current = self.collection.status_snapshot()
+                        if not current["episode_id"] or data.get("episode_id") != current["episode_id"]:
+                            raise RuntimeError("片段已变更，请查看最新状态")
+                        if action == "finish":
+                            await asyncio.to_thread(self.collection.finish)
+                        elif action == "review":
+                            accepted = data.get("accepted")
+                            if type(accepted) is not bool:
+                                raise ValueError("请选择保存或弃用")
+                            await asyncio.to_thread(self.collection.review, text(data, "outcome", 20),
+                                                    accepted, text(data, "note", 500))
+                        else:
+                            raise web.HTTPNotFound()
+            except (ValueError, RuntimeError) as exc:
+                return web.json_response({"error": str(exc)}, status=409, headers=headers)
+            return await status(request)
+
+        app.add_routes([web.get("/record", index), web.get("/record/status", status),
+                        web.post("/record/{action}", command)])
+
+
+def authenticated(request, token):
+    return compare_digest(request.cookies.get("pico_video", "").encode(), token.encode())
+
+
+def load_presets(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def validate_presets(presets, available):
+    if presets is None:
+        return {}
+    if not isinstance(presets, dict):
+        raise ValueError("Recording presets must be a JSON object")
+    result = {}
+    for key, preset in presets.items():
+        if not key.strip() or len(key) > 100 or not isinstance(preset, dict) or set(preset) != {"task", "streams"}:
+            raise ValueError(f"Invalid recording preset: {key}")
+        task = text(preset, "task", 200)
+        streams = preset["streams"]
+        if (not task or not isinstance(streams, list)
+                or any(not isinstance(name, str) or name not in available for name in streams)
+                or len(set(streams)) != len(streams)
+                or not any(name.startswith("robot/") for name in streams)):
+            raise ValueError(f"Preset {key} requires configured, unique streams and at least one arm: {streams}")
+        result[key] = {"task": task, "streams": streams}
+    return result
+
+
+def text(data, key, limit):
+    value = data.get(key, "")
+    if not isinstance(value, str) or len(value) > limit:
+        raise ValueError(f"无效的字段：{key}")
+    return value.strip()

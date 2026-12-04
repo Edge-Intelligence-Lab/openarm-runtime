@@ -83,83 +83,130 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
     return {name, image, texture, width: defaultWidth[name] * initialScale, aspect: 16 / 9,
       center: null, nextUpload: 0, hasFrame: false};
   });
+  let badge;
 
   let right, up, normal;
   let visible = initiallyVisible;
   let editing = false;
-  let buttons = {toggle: false, edit: false, trigger: false};
+  let layoutHand;
+  let triggerWasDown = true;
   let selected = null;
   let drag = null;
   let lastFrame;
 
-  function update(viewer, frame, space, controller, now) {
+  function placePanels(viewer, now) {
+    const matrix = viewer.transform.matrix;
+    right = axis(matrix, 0);
+    up = axis(matrix, 4);
+    normal = axis(matrix, 8);
+    const position = axis(matrix, 12);
+    const center = add(add(add(position, mul(normal, -1.38)), mul(up, -.32)), mul(right, .20));
+    for (const [index, panel] of panels.entries()) {
+      panel.center = add(center, mul(right, offsets[panel.name] * initialScale));
+      panel.nextUpload = now + index * 28;
+    }
+  }
+
+  function update(viewer, frame, space, controllers, now, layoutPressed) {
     if (!viewer) return editing;
-    if (!right) {
-      const matrix = viewer.transform.matrix;
-      right = axis(matrix, 0);
-      up = axis(matrix, 4);
-      normal = axis(matrix, 8);
-      const position = axis(matrix, 12);
-      const center = add(add(add(position, mul(normal, -1.38)), mul(up, -.32)), mul(right, .20));
-      for (const [index, panel] of panels.entries()) {
-        panel.center = add(center, mul(right, offsets[panel.name] * initialScale));
-        panel.nextUpload = now + index * 28;
+    if (layoutPressed) {
+      editing = !editing;
+      drag = selected = null;
+      triggerWasDown = true;
+      if (editing) {
+        layoutHand = layoutPressed;
+        placePanels(viewer, now);
+        if (!visible) {
+          visible = true;
+          visibilityChanged(true);
+        }
       }
     }
+    if (!right) placePanels(viewer, now);
     const elapsed = Math.min(.05, (now - (lastFrame ?? now)) / 1000);
     lastFrame = now;
 
+    const controller = controllers.get(layoutHand);
     const pad = controller?.gamepad;
-    const toggle = Boolean(pad?.buttons[4]?.pressed);
-    const edit = Boolean(pad?.buttons[5]?.pressed);
     const trigger = Boolean(pad?.buttons[0]?.pressed);
-    if (toggle && !buttons.toggle) {
-      visible = !visible;
-      drag = null;
-      if (!visible) for (const panel of panels) panel.hasFrame = false;
-      visibilityChanged(visible);
-    }
-    if (edit && !buttons.edit) {
-      editing = !editing;
-      drag = null;
-      selected = null;
-      if (editing && !visible) {
-        visible = true;
-        visibilityChanged(true);
-      }
-    }
-
     if (visible && editing && controller) {
       const pose = frame.getPose(controller.targetRaySpace, space);
       if (pose && !pose.emulatedPosition) {
         const matrix = pose.transform.matrix;
         const ray = {origin: axis(matrix, 12), direction: mul(axis(matrix, 8), -1)};
         const hit = pickWindow(panels, ray, right, up, normal);
-        if (hit && !trigger) selected = hit.panel;
-        if (hit && trigger && !buttons.trigger) {
-          selected = hit.panel;
-          drag = {panel: selected, offset: sub(selected.center, hit.point), distance: hit.distance};
+        if (!trigger) selected = hit?.panel ?? null;
+        if (trigger && !triggerWasDown) {
+          const distance = hit?.distance ?? 1.2;
+          const point = add(ray.origin, mul(ray.direction, distance));
+          const items = hit ? [hit.panel] : panels;
+          drag = {distance, items: items.map(panel => ({panel, offset: sub(panel.center, point)}))};
         }
         const stick = pad.axes[3] || 0;
         if (drag && trigger) {
-          drag.panel.center = add(add(ray.origin, mul(ray.direction, drag.distance)), drag.offset);
+          const point = add(ray.origin, mul(ray.direction, drag.distance));
+          for (const item of drag.items) item.panel.center = add(point, item.offset);
         }
         if (selected && Math.abs(stick) > .18) {
           selected.width = Math.min(1.5, Math.max(.14, selected.width * Math.exp(-stick * elapsed * 1.5)));
         }
-      }
+      } else drag = null;
     }
     if (!trigger) drag = null;
-    buttons = {toggle, edit, trigger};
+    triggerWasDown = !controller || trigger;
     return editing;
   }
 
-  function render(viewer, now) {
+  function updateBadge(text, recording, keys) {
+    if (!text || (badge?.text === text && badge.recording === recording && badge.keys === keys)) return;
+    if (!badge) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 768;
+      canvas.height = 96;
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      const texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      badge = {canvas, context, texture};
+    }
+    const {canvas, context, texture} = badge;
+    context.fillStyle = recording ? "#572729" : "#192127";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = recording ? "#ffd1cc" : "#dcfff6";
+    context.font = "37px sans-serif";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    if (keys) {
+      context.strokeStyle = context.fillStyle;
+      context.lineWidth = 3.5;
+      for (const [index, key] of [...keys].entries()) {
+        const x = 34 + index * 52;
+        context.beginPath();
+        context.arc(x, 48, 20, 0, 2 * Math.PI);
+        context.stroke();
+        context.font = "25px sans-serif";
+        context.fillText(key, x, 48);
+      }
+    }
+    context.font = "37px sans-serif";
+    context.fillText(text, canvas.width / 2 + (keys ? 53 : 0), canvas.height / 2,
+                     canvas.width - (keys ? 135 : 30));
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    badge.text = text;
+    badge.recording = recording;
+    badge.keys = keys;
+  }
+
+  function render(viewer, now, badgeText = "", recording = false, keys = "") {
     gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    if (!viewer || !right || !visible) return;
-    const panel = panels.find(item => item.image.naturalWidth && now >= item.nextUpload);
+    if (!viewer || !right) return;
+    const panel = visible && panels.find(item => item.image.naturalWidth && now >= item.nextUpload);
     if (panel) {
       panel.nextUpload = now + 120;
       gl.bindTexture(gl.TEXTURE_2D, panel.texture);
@@ -171,18 +218,31 @@ export function createCameraWindows(session, streams, initialScale, initiallyVis
         if (error.name !== "InvalidStateError") throw error;
       }
     }
+    updateBadge(badgeText, recording, keys);
+    const matrix = viewer.transform.matrix;
+    const badgeRight = axis(matrix, 0);
+    const badgeUp = axis(matrix, 4);
+    const badgeCenter = add(add(axis(matrix, 12), mul(axis(matrix, 8), -1.2)), mul(badgeUp, .32));
     for (const view of viewer.views) {
       const viewport = layer.getViewport(view);
       gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
       gl.uniformMatrix4fv(uniforms.projection, false, view.projectionMatrix);
       gl.uniformMatrix4fv(uniforms.view, false, view.transform.inverse.matrix);
-      for (const item of panels) {
+      for (const item of visible ? panels : []) {
         if (!item.hasFrame) continue;
         gl.bindTexture(gl.TEXTURE_2D, item.texture);
         gl.uniform3fv(uniforms.center, item.center);
         gl.uniform3fv(uniforms.right, mul(right, item.width));
         gl.uniform3fv(uniforms.up, mul(up, item.width / item.aspect));
         gl.uniform1i(uniforms.selected, Number(editing && item === selected));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+      if (badgeText && badge) {
+        gl.bindTexture(gl.TEXTURE_2D, badge.texture);
+        gl.uniform3fv(uniforms.center, badgeCenter);
+        gl.uniform3fv(uniforms.right, mul(badgeRight, .58));
+        gl.uniform3fv(uniforms.up, mul(badgeUp, .0725));
+        gl.uniform1i(uniforms.selected, 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
     }

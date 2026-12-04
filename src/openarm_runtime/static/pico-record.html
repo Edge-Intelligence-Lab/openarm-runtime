@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenArm · PICO 录制台</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.55 system-ui, sans-serif; background: #10151a; color: #f3f6f8;
+          --muted: #b6c3cd; --line: #34414b; --panel: #192127; --mint: #8be2d2; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; }
+  main { max-width: 1240px; margin: auto; padding: clamp(18px, 4vw, 48px); }
+  header, .states, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  header { justify-content: space-between; margin-bottom: 18px; }
+  h1 { font-size: clamp(26px, 4vw, 42px); letter-spacing: -.025em; margin: 0; }
+  h2 { margin: 0 0 12px; font-size: 18px; }
+  .brand, a { color: var(--mint); }
+  .brand { margin: 0; font-size: .88rem; font-weight: 700; }
+  .states { position: sticky; top: 0; z-index: 1; background: #10151a; padding: 10px 0; }
+  .pill { border: 1px solid var(--line); border-radius: 999px; padding: 5px 13px; }
+  [data-tone="ok"] { color: var(--mint); }
+  [data-tone="recording"] { color: #ffb8b1; border-color: #a15a59; background: #412729; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; margin-top: 12px; }
+  section, figure { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+  section { padding: 18px; align-self: start; }
+  figure { margin: 0; overflow: hidden; }
+  figcaption { padding: 6px 12px; font-size: .88rem; color: var(--muted); }
+  .cameras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  figure:first-child { grid-column: 1 / -1; }
+  .preview { display: grid; place-items: center; aspect-ratio: 16/9; position: relative; background: #10151a; }
+  .preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .muted, label, summary { color: var(--muted); }
+  label { display: grid; gap: 4px; margin-bottom: 12px; }
+  input, select, button { min-height: 44px; border: 1px solid var(--line); border-radius: 8px;
+                         padding: 8px 12px; background: #11191e; color: inherit; font: inherit; }
+  button { cursor: pointer; font-weight: 650; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--mint); color: #102b24; }
+  #finish { background: #412729; color: #ffd1cc; border-color: #a15a59; }
+  :focus-visible { outline: 2px solid #f7ca78; outline-offset: 2px; }
+  #message { overflow-wrap: anywhere; }
+  #error { color: #ffb8b1; }
+  details { margin-top: 16px; }
+  ul { padding-left: 20px; }
+  .task-layout { display: grid; align-items: start; gap: 16px; }
+  .field-title { display: block; margin: 0 0 7px; color: var(--muted); font-size: .86rem; }
+  .task-layout label { display: block; margin: 0; }
+  .task-layout select { width: 100%; }
+  .stream-list { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); }
+  .stream-list li { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between;
+                    gap: 3px 12px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: .88rem; }
+  .stream-status { display: inline-flex; align-items: center; gap: 6px; color: var(--muted);
+                   font-size: .8rem; font-variant-numeric: tabular-nums; }
+  .stream-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #a68e65; }
+  .stream-status[data-tone="ok"] { color: var(--mint); }
+  .stream-status[data-tone="ok"]::before { background: var(--mint); }
+  .record-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
+  #message { margin: 0; flex: 1 1 200px; font-size: .88rem; }
+  #message:empty { display: none; }
+  #xr-tip { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; font-size: .8rem; }
+  #xr-tip svg { width: 44px; height: 26px; color: var(--mint); }
+  #review { margin-top: 16px; }
+  #streams { margin: 8px 0 0; font-size: .82rem; }
+  #stream-details > summary { cursor: pointer; font-size: .82rem; }
+  button.primary:disabled { background: #28353a; color: #a9bcc1; border-color: #3a4b50; opacity: 1; }
+  html:has(body[data-embedded]) { background: transparent; }
+  body[data-embedded] { font-size: .95rem; }
+  body[data-embedded] main { padding: 0; }
+  body[data-embedded] .layout { grid-template-columns: 1fr; margin-top: 14px; }
+  body[data-embedded] .layout > section { background: transparent; border: 0; padding: 0; }
+  body[data-embedded] header, body[data-embedded] #camera-panel,
+  body[data-embedded] .record-title { display: none; }
+  body[data-embedded] .states { position: static; background: transparent; padding: 9px 0;
+                               border-block: 1px solid var(--line); gap: 4px 16px; }
+  body[data-embedded] .pill { border: 0; padding: 0; border-radius: 0; font-size: .79rem; color: var(--muted); }
+  body[data-embedded] .pill[data-tone="ok"] { color: var(--mint); }
+  body[data-embedded] .pill[data-tone="recording"] { color: #ffb8b1; background: transparent; }
+  @media (min-width: 560px) {
+    body[data-embedded] .task-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 26px; }
+  }
+  @media (max-width: 740px) { .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><p class="brand">OpenArm · PICO</p><h1>示范录制台</h1></div>
+    <a href="/">PICO 遥操页 ↗</a>
+  </header>
+  <form id="login">
+    <label>连接密码<input id="token" type="password" autocomplete="off" required></label>
+    <button class="primary">连接录制台</button>
+  </form>
+  <p id="error" role="alert" hidden></p>
+  <div id="workspace" hidden>
+    <div class="states" aria-label="当前状态">
+      <span class="pill" id="tracking">遥操 · —</span>
+      <span class="pill" id="recording">录制 · —</span>
+      <span class="pill" id="health">数据 · —</span>
+    </div>
+    <div class="layout">
+      <section id="camera-panel" aria-label="相机预览">
+        <h2>相机预览</h2>
+        <div class="cameras" id="cameras"></div>
+        <p class="muted" id="no-cameras" hidden>未配置头部或腕部预览。</p>
+      </section>
+      <section aria-label="录制和验收">
+        <h2 class="record-title">采集任务</h2>
+        <div class="task-layout">
+          <label><span class="field-title">任务预设</span><select id="preset"><option value="">不录制</option></select></label>
+          <div id="selected-streams" hidden>
+            <p class="field-title" id="stream-title">本条保存</p>
+            <ul id="selection" class="stream-list" aria-labelledby="stream-title"></ul>
+          </div>
+        </div>
+        <p id="xr-tip" class="muted" hidden>
+          <svg viewBox="0 0 44 26" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <circle cx="11" cy="13" r="9"/><circle cx="33" cy="13" r="9"/>
+            <text x="11" y="17" text-anchor="middle" fill="currentColor" stroke="none" font-size="11">X</text>
+            <text x="33" y="17" text-anchor="middle" fill="currentColor" stroke="none" font-size="11">A</text>
+          </svg>
+          <span>左 X / 右 A · 开始或结束</span>
+        </p>
+        <div class="record-actions">
+          <button id="start" class="primary">开始录制</button>
+          <button id="finish" hidden>结束录制</button>
+          <p id="message" class="muted" role="status"></p>
+        </div>
+        <div id="review" hidden>
+          <label>结果<select id="outcome">
+            <option value="">请选择</option><option value="success">成功</option>
+            <option value="failure">失败</option><option value="interrupted">中断</option>
+          </select></label>
+          <label>备注（可选）<input id="note" maxlength="500"></label>
+          <div class="actions">
+            <button id="save" class="primary">保存 · 下一条</button>
+            <button id="discard">弃用 · 重采</button>
+          </div>
+        </div>
+        <details id="stream-details"><summary>所有数据流</summary><ul id="streams"></ul></details>
+      </section>
+    </div>
+  </div>
+</main>
+<script type="module">
+const get = id => document.getElementById(id);
+const names = {head: "头部", left: "左腕", right: "右腕"};
+const streamNames = {"robot/left": "左臂运动", "robot/right": "右臂运动", "camera/head": "头部相机",
+  "camera/left": "左腕相机", "camera/right": "右腕相机",
+  "camera/left_wrist": "左腕相机", "camera/right_wrist": "右腕相机"};
+const embedded = document.body.hasAttribute("data-embedded");
+const labels = {idle: "待机", ready: "待机", recording: "录制中", draining: "写入中",
+                review: "待验收", incomplete: "数据不完整", closed: "已关闭"};
+let status = null;
+let busy = false;
+let connected = false;
+let cameraKey;
+let commandVersion = 0;
+
+function error(message) {
+  get("error").textContent = message;
+  get("error").hidden = !message;
+}
+
+async function request(path, body) {
+  const result = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+  });
+  if (result.status === 403) throw new Error("连接未授权，请检查密码或重新连接。");
+  const data = await result.json();
+  if (!result.ok) throw new Error(data.error || "录制请求失败。");
+  return data;
+}
+
+function online(stream) {
+  return stream.age_s !== null && stream.age_s >= 0 && stream.age_s <= stream.max_age_s;
+}
+
+function showCameras(cameras, streams) {
+  const key = JSON.stringify(cameras);
+  if (key !== cameraKey) {
+    cameraKey = key;
+    get("cameras").replaceChildren();
+    for (const name of Object.keys(names).filter(name => name in cameras)) {
+      const figure = document.createElement("figure");
+      const caption = document.createElement("figcaption");
+      caption.textContent = names[name];
+      const preview = document.createElement("div");
+      preview.className = "preview";
+      const image = document.createElement("img");
+      image.id = `camera-${name}`;
+      image.alt = `${names[name]}相机`;
+      const hint = document.createElement("span");
+      hint.id = `hint-${name}`;
+      hint.textContent = "等待相机";
+      preview.append(hint, image);
+      figure.append(caption, preview);
+      get("cameras").append(figure);
+    }
+    get("no-cameras").hidden = Object.keys(cameras).length !== 0;
+  }
+  for (const [name, stream] of Object.entries(cameras)) {
+    const image = get(`camera-${name}`);
+    const fresh = streams[stream] && online(streams[stream]);
+    image.hidden = !fresh;
+    if (fresh && !image.hasAttribute("src")) image.src = `/video/${name}`;
+    if (!fresh) image.removeAttribute("src");
+  }
+}
+
+function render() {
+  const state = status?.state;
+  const active = state === "recording" || state === "draining";
+  const reviewing = state === "review" || state === "incomplete";
+  const streams = Object.entries(status?.streams || {});
+  const preset = status?.presets[get("preset").value];
+  const selected = preset?.streams || [];
+  const required = streams.filter(([name, stream]) => selected.includes(name) && stream.required);
+  const fresh = required.filter(([, stream]) => online(stream)).length;
+  const tracked = status?.tracking || [];
+  const tracking = selected.filter(name => name.startsWith("robot/")).every(name => tracked.includes(name.split("/")[1]));
+  const ready = Boolean(preset && tracking && fresh === required.length);
+  get("tracking").textContent = `遥操 · ${tracked.length ? tracked.map(side => side === "left" ? "左臂" : "右臂").join("、") + "就绪" : status ? "等待 PICO" : "连接中断"}`;
+  get("tracking").dataset.tone = tracked.length ? "ok" : "";
+  get("recording").textContent = `录制 · ${labels[state] || "未知"}${active ? `  ${status.duration_s.toFixed(1)} 秒` : ""}`;
+  get("recording").dataset.tone = active ? "recording" : "";
+  get("health").textContent = preset ? `${fresh}/${required.length} 路就绪` : "";
+  get("health").hidden = !preset;
+  get("health").dataset.tone = ready ? "ok" : "";
+  get("preset").disabled = active || reviewing || busy;
+  get("selected-streams").hidden = !selected.length;
+  get("xr-tip").hidden = !embedded || !preset || active || reviewing;
+  get("start").hidden = active || reviewing || !preset;
+  get("start").disabled = busy || !ready;
+  get("finish").hidden = !active;
+  get("finish").disabled = busy || state === "draining";
+  get("review").hidden = !reviewing;
+  get("save").disabled = busy || state !== "review" || !get("outcome").value;
+  get("discard").disabled = busy;
+  get("message").textContent = !status ? "等待来自 Runtime 的状态。" :
+    active || reviewing ? status.message :
+    !Object.keys(status.presets).length ? "尚未配置录制预设。" :
+    !preset ? "选择预设后，这里会显示本条要保存的数据。" :
+    ready ? (status.message === "待机" ? "" : status.message) :
+    tracking ? "等待预设中的数据流上线。" : "等待预设中的机械臂就绪。";
+  get("selection").replaceChildren(...selected.map(name => {
+    const row = document.createElement("li");
+    const count = status.sample_counts[name];
+    const progress = count === undefined ? "" : ` · ${count} ${name.startsWith("camera/") ? "帧" : "条"}`;
+    const label = document.createElement("span");
+    label.textContent = streamNames[name] || name;
+    const detail = document.createElement("span");
+    detail.className = "stream-status";
+    const fresh = online(status.streams[name]);
+    detail.dataset.tone = fresh ? "ok" : "";
+    detail.textContent = `${fresh ? "在线" : "等待"}${progress}`;
+    row.append(label, detail);
+    return row;
+  }));
+  get("streams").replaceChildren(...streams.map(([name, stream]) => {
+    const row = document.createElement("li");
+    row.textContent = `${streamNames[name] || name} · ${selected.includes(name) ? "会保存" : "不保存"} · ${online(stream) ? "在线" : "未就绪"}`;
+    return row;
+  }));
+  if (!embedded) showCameras(status?.cameras || {}, status?.streams || {});
+  if (embedded) parent.postMessage({recordingState: {
+    selected: Boolean(preset), start: ready && !active && !reviewing && !busy,
+    finish: state === "recording" && !busy, active, reviewing,
+    duration: status?.duration_s ?? 0, task: preset?.task || ""
+  }}, location.origin);
+}
+
+function apply(data) {
+  const select = get("preset");
+  if (JSON.stringify(data.presets) !== JSON.stringify(status?.presets)) {
+    const current = select.value;
+    select.replaceChildren(new Option("不录制", ""), ...Object.entries(data.presets)
+      .map(([key, preset]) => new Option(preset.task, key)));
+    select.value = current in data.presets ? current : "";
+  }
+  if (data.episode_id && data.episode_id !== status?.episode_id) {
+    get("outcome").value = "";
+    get("note").value = "";
+  }
+  if (data.episode_id && data.preset) select.value = data.preset;
+  status = data;
+  render();
+}
+
+async function command(action, payload = {}) {
+  if (busy) return;
+  busy = true;
+  commandVersion++;
+  render();
+  try {
+    apply(await request(`/record/${action}`, {...payload, episode_id: status?.episode_id}));
+    error("");
+  } catch (exc) {
+    error(exc.message);
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+async function connect(token) {
+  try {
+    await request("/access", {token});
+    apply(await request("/record/status"));
+    connected = true;
+    get("token").value = "";
+    get("login").hidden = true;
+    get("workspace").hidden = false;
+    error("");
+  } catch (exc) {
+    error(exc.message);
+  }
+}
+
+get("login").onsubmit = event => { event.preventDefault(); connect(get("token").value); };
+get("start").onclick = () => command("start", {preset: get("preset").value});
+get("finish").onclick = () => command("finish");
+get("save").onclick = () => command("review", {accepted: true, outcome: get("outcome").value, note: get("note").value});
+get("discard").onclick = () => command("review", {accepted: false, outcome: get("outcome").value || "interrupted",
+                                                note: get("note").value});
+get("preset").onchange = render;
+get("outcome").onchange = render;
+
+async function refresh() {
+  if (connected && !busy) {
+    const version = commandVersion;
+    try {
+      const next = await request("/record/status");
+      if (version === commandVersion && !busy) apply(next);
+    } catch {
+      if (version === commandVersion && !busy) {
+        status = null;
+        render();
+      }
+    }
+  }
+  setTimeout(refresh, 500);
+}
+if (document.body.hasAttribute("data-passwordless")) {
+  get("token").required = false;
+  get("token").closest("label").hidden = true;
+  connect("");
+} else {
+  request("/record/status").then(data => {
+    connected = true;
+    apply(data);
+    get("login").hidden = true;
+    get("workspace").hidden = false;
+  }).catch(() => {});
+}
+refresh();
+if (embedded) new ResizeObserver(([entry]) => {
+  parent.postMessage({recordingHeight: Math.ceil(entry.contentRect.height) + 6}, location.origin);
+}).observe(document.querySelector("main"));
+if (embedded) addEventListener("message", event => {
+  if (event.origin !== location.origin || event.source !== parent) return;
+  if (event.data?.recordingToggle === true) {
+    if (!get("finish").hidden && !get("finish").disabled) get("finish").click();
+    else if (!get("start").hidden && !get("start").disabled) get("start").click();
+  }
+});
+</script>
+</body>
+</html>

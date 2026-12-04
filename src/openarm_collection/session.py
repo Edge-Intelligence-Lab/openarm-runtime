@@ -45,35 +45,35 @@ class Collection:
                 sequence = self.sequence.get(name, 0) + 1
             self.sequence[name] = sequence
             self.latest[name] = timestamp
-            if self.episode:
+            if self.episode and name in self.episode.manifest["streams"]:
                 self.episode.submit(name, sequence, timestamp, data)
 
-    def start(self, task, operator):
+    def start(self, task, operator=None, *, streams=None, context=None):
         with self.operation:
-            return self._start(task, operator)
-
-    def _start(self, task, operator):
-        with self.lock:
-            if self.closed.is_set() or not self.ready:
-                raise RuntimeError("Start following and wait for takeover before recording")
-            if self.episode or self.last:
-                raise RuntimeError("Finish and review the previous episode first")
-            if not task.strip() or not operator.strip():
-                raise ValueError("Task and operator are required")
-            now = time.monotonic()
-            for name, spec in self.streams.items():
-                age = now - self.latest.get(name, float("-inf"))
-                if spec["required"] and not 0 <= age <= spec["max_age_s"]:
-                    raise RuntimeError(f"Required stream unavailable: {name}")
-            metadata = dict(copy.deepcopy(self.context), task=task, operator=operator,
-                            previous_episode=self.previous_episode)
-            streams = copy.deepcopy(self.streams)
-        episode = Episode(self.root, metadata, streams,
-                          capacity=self.capacity, max_bytes=self.max_bytes)
-        with self.lock:
-            self.episode = episode
-            self.message = f"录制中 · {self.episode.path.name}"
-            return self.episode.path
+            with self.lock:
+                if self.closed.is_set() or not self.ready:
+                    raise RuntimeError("Start following and wait for takeover before recording")
+                if self.episode or self.last:
+                    raise RuntimeError("Finish and review the previous episode first")
+                if not task.strip() or (operator is not None and not operator.strip()):
+                    raise ValueError("Task and operator are required")
+                specs = self.streams if streams is None else {name: self.streams[name] for name in streams}
+                now = time.monotonic()
+                for name, spec in specs.items():
+                    age = now - self.latest.get(name, float("-inf"))
+                    if spec["required"] and not 0 <= age <= spec["max_age_s"]:
+                        raise RuntimeError(f"Required stream unavailable: {name}")
+                metadata = dict(copy.deepcopy({**self.context, **(context or {})}), task=task,
+                                previous_episode=self.previous_episode)
+                if operator is not None:
+                    metadata["operator"] = operator
+                specs = copy.deepcopy(specs)
+            episode = Episode(self.root, metadata, specs,
+                              capacity=self.capacity, max_bytes=self.max_bytes)
+            with self.lock:
+                self.episode = episode
+                self.message = f"录制中 · {self.episode.path.name}"
+                return self.episode.path
 
     def finish(self, reason="operator", error=""):
         with self.operation:
@@ -93,7 +93,8 @@ class Collection:
         with self.lock:
             self.last = path
             self.last_state = episode.manifest['state']
-            self.last_metadata = {key: episode.manifest['metadata'].get(key, '') for key in ('task', 'operator')}
+            self.last_metadata = {key: episode.manifest['metadata'].get(key)
+                                  for key in ('task', 'preset', 'operator') if key in episode.manifest['metadata']}
             self.last_duration = episode.manifest['ended_at'] - episode.manifest['started_at']
             self.episode = None
             self.message = f"待验收 · {episode.manifest['state']} · {path.name}"
@@ -124,12 +125,16 @@ class Collection:
                     continue
                 error = episode.error
                 now = time.monotonic()
-                for name, spec in self.streams.items():
+                for name, spec in episode.manifest["streams"].items():
                     if spec["required"] and now - self.latest.get(name, 0) > spec["max_age_s"]:
                         error = error or f"Required stream stale: {name}"
             if error:
                 try:
-                    self.finish("acquisition_error", error)
+                    with self.operation:
+                        with self.lock:
+                            if self.episode is not episode:
+                                continue
+                        self._finish("acquisition_error", error)
                 except Exception as exc:
                     self.message = str(exc)
 
@@ -144,6 +149,7 @@ class Collection:
             metadata = episode.manifest['metadata'] if episode else self.last_metadata
             return dict(state=state, ready=self.ready, message=self.message,
                         task=metadata.get('task', ''), operator=metadata.get('operator', ''),
+                        preset=metadata.get('preset'),
                         episode_id=episode.path.name if episode else self.last.name if self.last else None,
                         duration_s=now-episode.manifest['started_at'] if episode else self.last_duration,
                         queue_items=episode.queue.qsize() if episode else 0,

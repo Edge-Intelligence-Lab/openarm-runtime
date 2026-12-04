@@ -46,6 +46,7 @@ class InputSession:
         self.lock = threading.Lock()
         self.ready = threading.Event()
         self.arm_ready = threading.Event()
+        self.observe = None
         self.stopped = False
         self.latest = None
         self.started_at = clock()
@@ -152,7 +153,7 @@ def record(event):
 
 
 @contextmanager
-def classic_arm(profile, cancelled, chain, *, side, allow_unreadable_mode=False):
+def classic_arm(profile, cancelled, chain, *, side, allow_unreadable_mode=False, observe=None):
     from .arm import ArmHold
     from .control import prepare_arm
 
@@ -169,7 +170,7 @@ def classic_arm(profile, cancelled, chain, *, side, allow_unreadable_mode=False)
             if not lo - .5 <= math.degrees(position) <= hi + .5:
                 raise ValueError(f"{side}: initial position outside physical joint limits")
         with ArmHold(bus, cancelled, record_side, lambda states: None,
-                     tracking=True, gravity=gravity) as arm:
+                     tracking=True, gravity=gravity, observe=observe) as arm:
             yield arm
 
 
@@ -290,7 +291,8 @@ def follow(session, profile, chain, *, open_arm=classic_right, side="right", vel
     preferred = np.clip(np.deg2rad(PREFERRED_POSTURE_DEG[side]), bounds[:7, 0], bounds[:7, 1])
     steps = [velocity * period] * 7 + [.5 * period]
 
-    with open_arm(profile, session.cancelled, chain) as arm:
+    arm_options = {"observe": session.observe} if session.observe is not None else {}
+    with open_arm(profile, session.cancelled, chain, **arm_options) as arm:
         session.arm_ready.set()
         reference = np.array([arm.base[i] for i in range(1, 9)])
         aperture = reference[7]
@@ -387,7 +389,8 @@ async def return_home(socket, session):
 
 
 def application(profile=None, chain=None, *, token=None, camera=None, cameras=None,
-                runner=follow, passwordless=False, allow_unreadable_mode=False):
+                runner=follow, passwordless=False, allow_unreadable_mode=False, collection=None,
+                recording_presets=None):
     from aiohttp import web
 
     # A hardware session is an exclusive websocket lifetime, including cleanup.
@@ -398,6 +401,11 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
     sides = tuple(side for side in SIDES if side in chains)
     home_available = profile is not None and sides == SIDES
     runners = runner if isinstance(runner, dict) else dict.fromkeys(sides, runner)
+    recorder = None
+    if collection is not None:
+        from .pico_collection import PicoCollection
+        recorder = PicoCollection(collection, sides, recording_presets)
+        cameras = recorder.cameras
     active_sessions = {}
     active_socket = None
     static = files("openarm_runtime").joinpath("static")
@@ -407,6 +415,15 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
         page = page.replace("<body>", "<body data-passwordless>", 1)
     if home_available:
         page = page.replace('<button id="home" hidden>', '<button id="home">', 1)
+    if recorder is not None:
+        page = page.replace('<!-- recording -->', '''
+    <details id="recording-panel">
+      <summary><span>示范录制 <small>按任务预设采集</small></span></summary>
+      <div class="recording-body">
+        <iframe title="示范录制" data-src="/record?embedded=1"></iframe>
+        <a href="/record">打开独立录制台 <span aria-hidden="true">↗</span></a>
+      </div>
+    </details>''', 1)
     revision = sha256((page + "\0" + camera_script).encode()).hexdigest()[:16]
     page = page.replace("__PICO_REVISION__", revision, 1)
     no_cache = {"Cache-Control": "no-store"}
@@ -427,6 +444,8 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
 
     async def video(request):
         name = request.match_info.get("name", "head")
+        if recorder is not None:
+            return await recorder.video(request, name, token)
         device_path = cameras.get(name)
         if device_path is None or request.cookies.get("pico_video") != token:
             raise web.HTTPNotFound()
@@ -471,6 +490,9 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
         data = await request.json()
         if not isinstance(data, dict) or not isinstance(data.get("token"), str):
             raise web.HTTPForbidden()
+        if (not data["token"] and request.headers.get("Origin") == f"https://{request.host}"
+                and request.cookies.get("pico_video") == token):
+            return access_response()
         if not compare_digest(data["token"].encode(), token.encode()):
             raise web.HTTPForbidden()
         return access_response()
@@ -517,6 +539,8 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                 sessions = active_sessions = {side: InputSession() for side in sides}
                 active_socket = socket
                 def start_arm(side, session):
+                    if recorder is not None:
+                        session.observe = partial(recorder.observe, side)
                     task = asyncio.create_task(asyncio.to_thread(runners[side], session, profile, chains[side]))
                     tasks[task] = side
 
@@ -542,6 +566,9 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                                 raise RuntimeError(f"{side}: {exc}") from exc
                             reason = session.stop_reason or "Control session ended"
                             session.stop(reason)
+                            if recorder is not None:
+                                recorder.set_tracking(name for name, current in sessions.items()
+                                                      if current.arm_ready.is_set() and not current.stopped)
                             if reason in INPUT_LOSS_REASONS:
                                 reconnectable_arms.add(side)
                         if not tasks:
@@ -570,6 +597,9 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                             reconnectable_arms.remove(side)
                             start_arm(side, sessions[side])
                         sessions[side].submit(*sample)
+                    if recorder is not None:
+                        recorder.set_tracking(side for side, session in sessions.items()
+                                              if session.arm_ready.is_set() and not session.stopped)
                     await socket.send_json({"arms": {
                         side: session.stop_reason or "stopped" if session.stopped else
                         "ready" if session.arm_ready.is_set() else
@@ -584,6 +614,8 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                 if not socket.closed:
                     await socket.send_json({"error": str(exc)})
             finally:
+                if recorder is not None and sessions:
+                    recorder.set_tracking(())
                 for session in sessions.values():
                     session.stop(reason)
                 for task in tasks:
@@ -602,6 +634,8 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
             return socket
 
     async def shutdown(_app):
+        if recorder is not None:
+            recorder.set_tracking(())
         for session in active_sessions.values():
             session.stop()
         if active_socket is not None:
@@ -612,6 +646,8 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
     app.add_routes([web.get("/", index), web.get("/pico-windows.js", windows), web.post("/access", access),
                     web.get("/input", control), web.get("/video", video),
                     web.get("/video/{name}", video)])
+    if recorder is not None:
+        recorder.add_routes(app, token, passwordless)
     return app
 
 
@@ -628,6 +664,10 @@ def configure(parser):
     parser.add_argument("--camera", help="Linux V4L2 device for the head camera")
     parser.add_argument("--left-wrist-camera", help="Linux V4L2 device for the left wrist camera")
     parser.add_argument("--right-wrist-camera", help="Linux V4L2 device for the right wrist camera")
+    parser.add_argument("--collection-profile", type=Path,
+                        help="Own acquisition devices and enable the laptop console at /record")
+    parser.add_argument("--recording-presets", type=Path,
+                        help="JSON file defining named tasks and the streams to save")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8443)
     parser.add_argument("--smoke", action="store_true", help="Check installation without opening devices")
@@ -671,6 +711,25 @@ def launch(args):
     cameras = {name: path for name, path in (
         ("head", args.camera), ("left", args.left_wrist_camera), ("right", args.right_wrist_camera)
     ) if path}
-    web.run_app(application(profile, arms, token=token, cameras=cameras, runner=runners,
-                            passwordless=args.passwordless, allow_unreadable_mode=args.allow_unreadable_mode),
-                host=args.host, port=args.port, ssl_context=context)
+    def serve(collection=None, recording_presets=None):
+        web.run_app(application(profile, arms, token=token, cameras=cameras, runner=runners,
+                                passwordless=args.passwordless, collection=collection,
+                                recording_presets=recording_presets,
+                                allow_unreadable_mode=args.allow_unreadable_mode),
+                    host=args.host, port=args.port, ssl_context=context)
+
+    if args.collection_profile is None:
+        if args.recording_presets is not None:
+            raise ValueError("--recording-presets requires --collection-profile")
+        serve()
+        return
+    if cameras:
+        raise ValueError("In collection mode, configure cameras only in the collection video profile")
+    from openarm_collection.sources import configured
+    from .pico_collection import load_presets
+    from dataclasses import asdict
+
+    with configured(args.collection_profile) as collection:
+        collection.context.update(follower_profile=asdict(profile),
+                                  ik_profile=json.loads(args.ik_profile.read_text()))
+        serve(collection, load_presets(args.recording_presets) if args.recording_presets else None)

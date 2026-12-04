@@ -3,6 +3,8 @@
 import asyncio
 from contextlib import contextmanager
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -129,6 +131,77 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         await socket.send_json({"right": json.loads(POSE)})
         self.assertEqual(await socket.receive_json(timeout=1), {"arms": {"right": "ready"}})
         return socket
+
+    async def test_laptop_records_without_owning_control_and_disconnect_invalidates(self):
+        from openarm_collection import Collection
+
+        with TemporaryDirectory() as root:
+            collection = Collection(Path(root))
+            self.addCleanup(collection.close)
+            collection.register("tactile/unused", encoding="xyz_counts")
+            collection.emit("tactile/unused", time.monotonic() - 10, [])
+
+            def worker(session, _profile, _chain):
+                if not session.ready.wait(1) or session.cancelled():
+                    return
+                session.arm_ready.set()
+                while not session.cancelled():
+                    session.observe({"dispatch_started_at": time.monotonic(),
+                                     "targets_rad": {1: 0.25},
+                                     "observation_before": {1: {"position": 0.2}}})
+                    time.sleep(.005)
+
+            app = application(object(), {"left": object(), "right": object()}, token=TOKEN, runner=worker,
+                              collection=collection,
+                              recording_presets={"upright": {"task": "圆柱扶正", "streams": ["robot/left"]}})
+            async with TestClient(TestServer(app)) as client:
+                headers = {"Origin": f"https://{client.make_url('/').raw_authority}",
+                           "Cookie": f"pico_video={TOKEN}"}
+
+                async def command(action, **data):
+                    return await client.post(f"/record/{action}", headers=headers, json=data)
+
+                async def status():
+                    return await (await client.get("/record/status", headers=headers)).json()
+
+                self.assertEqual((await client.get("/record")).status, 200)
+                self.assertEqual((await client.get("/record/status")).status, 403)
+                self.assertEqual((await client.post("/record/start", headers={"Cookie": headers["Cookie"]},
+                                                    json={})).status, 403)
+                task = {"preset": "upright"}
+                self.assertEqual((await command("start", **task)).status, 409)
+                async with client.ws_connect("/input", headers=headers) as socket:
+                    await socket.send_str(CONTROL_START)
+                    for _ in range(30):
+                        await socket.send_json({"left": json.loads(POSE), "right": None})
+                        if (await socket.receive_json())["arms"]["left"] == "ready":
+                            break
+                        await asyncio.sleep(.005)
+                    started = await command("start", **task)
+                    self.assertEqual(started.status, 200)
+                    episode = (await started.json())["episode_id"]
+                    await asyncio.sleep(.03)
+                    self.assertEqual((await command("finish", episode_id=episode)).status, 200)
+                    self.assertTrue((await status())["ready"])
+                    self.assertEqual((await command("review", episode_id=episode, accepted=True,
+                                                    outcome="success")).status, 200)
+                    journal = (Path(root) / episode / "samples.jsonl").read_text().splitlines()
+                    manifest = json.loads((Path(root) / episode / "manifest.json").read_text())
+                    self.assertEqual({json.loads(row)["stream"] for row in journal}, {"robot/left"})
+                    self.assertEqual(set(manifest["streams"]), {"robot/left"})
+                    self.assertEqual(manifest["metadata"]["task"], "圆柱扶正")
+                    self.assertNotIn("operator", manifest["metadata"])
+                    self.assertEqual((await command("start", **task)).status, 200)
+
+                for _ in range(30):
+                    if (await status())["state"] == "incomplete":
+                        break
+                    await asyncio.sleep(.02)
+                interrupted = await status()
+                self.assertEqual(interrupted["state"], "incomplete")
+                self.assertFalse(interrupted["ready"])
+                self.assertEqual((await command("review", episode_id=interrupted["episode_id"],
+                                                accepted=True, outcome="success")).status, 409)
 
     async def test_start_exit_loss_and_explicit_restart(self):
         response = await self.client.get("/")

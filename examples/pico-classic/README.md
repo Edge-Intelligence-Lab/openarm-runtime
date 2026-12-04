@@ -50,10 +50,13 @@ uv run openarm-runtime --config /path/to/classic.json pico-classic \
 
 The cameras are optional. Use `--left-wrist-camera` and `--right-wrist-camera`
 with the corresponding stable V4L2 device paths to place wrist windows beside
-the head view. Press right **A** to show or hide the windows. Press right **B**
-to enter layout mode, point at a window and hold the trigger to drag it,
-or move the thumbstick vertically to resize it. Press **B** again to leave
-layout mode and release the grips before following again.
+the head view. In immersive mode, press left **Y** or right **B** to pause
+following and recenter the windows in front of your current view. Use the
+hand that opened layout mode: point at a window and hold the trigger to drag
+it, or point away from the windows and hold the trigger to move the group.
+Push the thumbstick vertically over a window to resize it. Press **Y/B**
+again to leave layout mode, then release grips and triggers before resuming.
+Adjusting the view does not change the arm control heading or stop an active recording.
 
 Use `--allow-unreadable-mode` for an installation verified to use MIT mode
 when RID10 readback times out. A readable non-MIT mode fails preflight.
@@ -69,6 +72,39 @@ to their calibrated motor zeros. This uses the
 [existing coordinated return](../../docs/natural-hanging-return.md), preserving
 each gripper's entry position during motion and disabling both arms afterward.
 Use **停止** to cancel. Confirm the return path is clear before starting.
+
+## Record demonstrations from a laptop
+
+Add `--collection-profile /path/to/collection.json` and
+`--recording-presets /path/to/recording-presets.json` to the same command, and omit
+`--camera`, `--left-wrist-camera` and `--right-wrist-camera`. Use the
+[collection profile](../collection.json) to configure the raw output directory,
+video profile and optional tactile readers. Name RGB streams `head`, `left`
+and `right` (or `left_wrist` and `right_wrist`) to show them in both interfaces.
+The collection process owns these devices; both pages preview those same
+captures. Use the `tactile` extra if the profile includes tactile sensors.
+
+The [example preset](recording-presets.example.json) saves the left arm, left
+wrist camera and head camera for `圆柱扶正`. Use exact stream names from the machine
+profile. If that wrist camera is named `left_wrist`, set `camera/left_wrist` in the
+preset. Other examples of stream names are `robot/right` and `tactile/left_pad`.
+An episode saves only the selected streams; the preset does not change which
+arms can be controlled or which cameras can be previewed. No operator name is saved.
+
+- **PICO:** open `/`. Leave **示范录制** collapsed for normal teleoperation. To
+  record, expand it and select a preset before entering immersive mode. With
+  both grips and triggers released, press left **X** or right **A** to start or
+  finish recording. A badge shows progress. Review the finished episode in
+  the browser panel after leaving immersive mode, or from the laptop.
+- **Laptop:** open `/record` on the same HTTPS address. Select the same preset
+  to operate the recorder independently, or review the episode started in PICO.
+  Ending a recording leaves teleoperation active. Losing control of an arm
+  included in an open recording invalidates that episode.
+
+The laptop page records validated arm exchanges and configured sensor streams
+through the [existing raw collection format](../../docs/collection.md).
+The arm stream contains pre-command feedback and the dispatched target in
+radians; there is no leader stream in this mode.
 
 ## Data path
 

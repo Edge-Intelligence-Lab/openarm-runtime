@@ -19,17 +19,18 @@
   [hidden] { display: none !important; }
   body { margin: 0; }
   main { max-width: 1040px; margin: 0 auto; padding: clamp(20px, 5vw, 56px); }
-  header { margin-bottom: 28px; }
+  header { margin-bottom: 22px; }
   header p { color: #8bdacf; font-weight: 700; margin: 0 0 8px; }
+  header a { display: inline-block; margin-top: 8px; color: #8bdacf; }
   h1 { font-size: clamp(30px, 5vw, 48px); line-height: 1.15; margin: 0; }
   .workspace { display: grid; grid-template-columns: 1fr .95fr; gap: 20px; }
   section, figure { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; margin: 0; }
   section { padding: 22px; }
   .controls { display: grid; gap: 12px; }
   button {
-    width: 100%; min-height: 74px; padding: 12px 18px; cursor: pointer;
+    width: 100%; min-height: 56px; padding: 10px 16px; cursor: pointer;
     border-radius: 12px; border: 1px solid transparent;
-    font: inherit; font-size: 23px; font-weight: 750;
+    font: inherit; font-size: 19px; font-weight: 750;
   }
   button span { font-size: 15px; font-weight: 600; margin-left: 8px; }
   #start { background: #8be2d2; color: #102b24; }
@@ -50,11 +51,12 @@
   figure { display: flex; flex-direction: column; align-self: start; overflow: hidden; }
   figcaption { padding: 14px 18px; font-weight: 650; }
   .preview {
-    display: grid; place-items: center; aspect-ratio: 16 / 9;
+    display: grid; place-items: center; height: clamp(55px, 8vw, 106px);
     position: relative; background: #101519; color: var(--muted);
   }
   .preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  .preview span { padding: 12px; }
+  .preview span { padding: 4px; font-size: .7rem; text-align: center; }
+  .preview img:not([hidden]) + span { display: none; }
   .camera-previews { display: grid; grid-template-columns: 1fr 1.5fr 1fr; gap: 8px; padding: 0 10px 12px; }
   .camera-previews figure { background: #11191e; border-radius: 8px; }
   .camera-previews figcaption { padding: 6px 4px; text-align: center; font-size: 13px; }
@@ -63,7 +65,29 @@
   .camera-options input { min-height: 34px; padding: 0; }
   body[data-passwordless] label:has(#token) { display: none; }
   body[data-passwordless] .camera-options label { display: flex; }
-  .guidance { margin: 18px 0 0; color: var(--muted); font-size: 16px; }
+  .quick-keys { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 14px;
+                color: var(--muted); font-size: .82rem; }
+  .quick-keys span { display: inline-flex; align-items: center; gap: 6px; }
+  .quick-keys svg { width: 20px; height: 20px; color: #8bdacf; }
+  .controller-guide { display: block; width: min(100%, 340px); height: auto; margin: 12px auto 0; }
+  .controller-guide text { fill: var(--muted); font: 12px system-ui, sans-serif; }
+  .controller-guide .key { fill: #d8f7f2; font-weight: 700; }
+  .fine-print { color: var(--muted); font-size: .78rem; margin: 8px 0 0; }
+  #recording-panel { margin-top: 20px; background: var(--panel);
+                     border: 1px solid var(--line); border-radius: 18px; }
+  #recording-panel > summary { display: flex; align-items: center; justify-content: space-between;
+                               gap: 12px; padding: 16px 22px; cursor: pointer; font-weight: 700; }
+  #recording-panel > summary::-webkit-details-marker { display: none; }
+  #recording-panel > summary::after { content: ""; width: 8px; height: 8px; flex: none;
+                                      border: solid var(--muted); border-width: 0 1.5px 1.5px 0;
+                                      transform: translateY(-2px) rotate(45deg); }
+  #recording-panel[open] > summary::after { transform: translateY(2px) rotate(225deg); }
+  #recording-panel small { color: var(--muted); font-weight: 400; margin-inline-start: 8px; }
+  .recording-body { padding: 0 22px 16px; }
+  .recording-body iframe { display: block; border: 0; width: 100%; height: 260px; }
+  .recording-body a { display: inline-flex; gap: 5px; margin-top: 8px;
+                      color: #a8cfc9; font-size: .8rem; text-decoration: none; }
+  .recording-body a:hover { text-decoration: underline; }
   @media (max-width: 670px) { .workspace { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -81,28 +105,54 @@
         <button id="home" hidden>双臂回零</button>
         <button id="stop" disabled>停止 <span lang="en">Stop</span></button>
       </div>
-      <p id="status" role="status">松开两只手柄的侧握键，然后点开始遥操。</p>
-      <p class="guidance">开始时请平视正前方。双臂以进入时的朝向为准，转头不会改变控制方向。按住侧握键跟随，松开保持。回零前请确认双臂下垂路径畅通。</p>
+      <p id="status" role="status">待机 · 平视，松开握键</p>
+      <div class="quick-keys">
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>平视锁定朝向</span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M9 3h5a4 4 0 0 1 4 4v2l-3 11H9L6 9V7a4 4 0 0 1 3-4Z"/><path d="m5 10 2 6M2 13h3"/></svg>握住跟随 · 松开保持</span>
+      </div>
+      <p class="fine-print" id="home-note" hidden>回零前确认双臂下垂路径畅通。</p>
     </section>
     <section aria-label="相机窗口">
       <div class="camera-previews">
-        <figure><figcaption>左腕</figcaption><div class="preview"><img id="camera-left" alt="左腕相机" hidden></div></figure>
-        <figure><figcaption>头部</figcaption><div class="preview"><img id="camera-head" alt="头部相机" hidden></div></figure>
-        <figure><figcaption>右腕</figcaption><div class="preview"><img id="camera-right" alt="右腕相机" hidden></div></figure>
+        <figure><figcaption>左腕</figcaption><div class="preview"><img id="camera-left" alt="左腕相机" hidden><span>未显示</span></div></figure>
+        <figure><figcaption>头部</figcaption><div class="preview"><img id="camera-head" alt="头部相机" hidden><span>未显示</span></div></figure>
+        <figure><figcaption>右腕</figcaption><div class="preview"><img id="camera-right" alt="右腕相机" hidden><span>未显示</span></div></figure>
       </div>
       <div class="camera-options">
         <label>进入时显示相机 <input id="show-cameras" type="checkbox" checked></label>
         <label>窗口初始大小 <input id="camera-scale" type="range" min=".55" max="1.35" value="1" step=".05"></label>
       </div>
-      <p class="guidance">右手 A 显示或隐藏窗口。按 B 进入布局，指向窗口后按住扳机拖动，推摇杆缩放，再按 B 返回遥操。</p>
+      <svg class="controller-guide" viewBox="0 0 320 136" role="img" aria-labelledby="controller-title">
+        <title id="controller-title">右手柄示意，左手 X 对应 A、Y 对应 B。A/X 录制，B/Y 暂停并调整视图。遥操时推摇杆调夹爪。</title>
+        <g fill="none" stroke="#607981" stroke-width="1.2">
+          <path d="M151 13c-23 2-34 19-33 38 1 15 8 24 16 31l8 36c3 14 25 15 31 1l11-34c14-8 22-19 22-35 0-22-17-40-39-38z" fill="#202f36"/>
+          <path d="M83 18h36l16 11M58 103h48l27-28M198 45h22l13-3M185 69h34l14 14"/>
+          <path d="M130 67c2 8 5 12 10 16" stroke="#8be2d2" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="145" cy="37" r="14" fill="#294942" stroke="#8be2d2" stroke-width="1.8"/>
+          <circle cx="145" cy="37" r="8" fill="#8be2d2" stroke="none"/>
+          <circle cx="189" cy="45" r="9" fill="#11191e"/>
+          <circle cx="176" cy="69" r="9" fill="#11191e"/>
+        </g>
+        <text class="key" x="189" y="49" text-anchor="middle">B</text>
+        <text class="key" x="176" y="73" text-anchor="middle">A</text>
+        <text class="key" x="6" y="20">推摇杆</text>
+        <text x="6" y="37">微调夹爪</text>
+        <text x="6" y="107">侧握键</text>
+        <text x="238" y="46">Y / B 调视图</text>
+        <text x="238" y="87">X / A 录制</text>
+        <text x="220" y="116">扳机拖动</text>
+        <text x="220" y="132">推摇杆缩放</text>
+      </svg>
     </section>
   </div>
+  <!-- recording -->
 </main>
 <script type="module">
 import {createCameraWindows} from "/pico-windows.js";
 
 const start = document.querySelector("#start");
 const home = document.querySelector("#home");
+document.querySelector("#home-note").hidden = home.hidden;
 const stop = document.querySelector("#stop");
 const status = document.querySelector("#status");
 const showCameras = document.querySelector("#show-cameras");
@@ -110,6 +160,21 @@ const scale = document.querySelector("#camera-scale");
 const images = new Map(["left", "head", "right"].map(name => [name, document.querySelector("#camera-" + name)]));
 const passwordless = document.body.hasAttribute("data-passwordless");
 const revision = document.querySelector('meta[name="pico-revision"]').content;
+const recordingPanel = document.querySelector("#recording-panel");
+const recordingFrame = recordingPanel?.querySelector("iframe");
+let recordingState;
+recordingPanel?.addEventListener("toggle", () => {
+  if (recordingPanel.open && !recordingFrame.hasAttribute("src")) {
+    recordingFrame.src = recordingFrame.dataset.src;
+  }
+});
+addEventListener("message", event => {
+  if (!recordingFrame || event.origin !== location.origin || event.source !== recordingFrame.contentWindow) return;
+  if (Number.isFinite(event.data?.recordingHeight)) {
+    recordingFrame.style.height = `${Math.min(1600, Math.max(72, event.data.recordingHeight))}px`;
+  }
+  if (event.data?.recordingState) recordingState = event.data.recordingState;
+});
 let active = null;
 
 function message(text, error = false) {
@@ -303,6 +368,8 @@ start.onclick = async () => {
     let retryAt = Infinity;
     let retryDelay = 250;
     let socketDeadline = Infinity;
+    let recordingButton = true;
+    let layoutButton = true;
 
     function retryControl() {
       const socket = state.socket;
@@ -377,7 +444,20 @@ start.onclick = async () => {
         if (!heading && viewer) heading = inverseHeading(viewer.transform.orientation);
         const controllers = new Map([...session.inputSources].filter(source => source.gripSpace && source.gamepad)
           .map(source => [source.handedness, source]));
-        const editing = windows.update(viewer, xrFrame, space, controllers.get("right"), now);
+        const hands = [...controllers.values()];
+        const layoutHand = hands.find(controller => controller.gamepad.buttons[5]?.pressed)?.handedness;
+        const editRequested = viewer && !layoutButton ? layoutHand : null;
+        const editing = windows.update(viewer, xrFrame, space, controllers, now, editRequested);
+        layoutButton = !viewer || !hands.length || Boolean(layoutHand);
+        const recordPressed = hands.some(controller => controller.gamepad.buttons[4]?.pressed);
+        const recording = recordingState;
+        if (viewer && recordPressed && !recordingButton && !editing && !editRequested
+            && !hands.some(controller =>
+              controller.gamepad.buttons[0]?.pressed || controller.gamepad.buttons[1]?.pressed)
+            && (recording?.start || recording?.finish)) {
+          recordingFrame.contentWindow.postMessage({recordingToggle: true}, location.origin);
+        }
+        recordingButton = !viewer || !hands.length || recordPressed;
         if (viewer && now >= retryAt) void openControl(true);
         if (state.socket && now >= socketDeadline) retryControl();
         const socket = state.socket;
@@ -393,8 +473,8 @@ start.onclick = async () => {
               if (grip || trigger || editing) return [side, null];
               waitForNeutral.delete(side);
             }
-            if (editing) releaseBeforeGrip.add(side);
-            else if (!grip) releaseBeforeGrip.delete(side);
+            if (editing || editRequested) releaseBeforeGrip.add(side);
+            else if (!grip && !trigger) releaseBeforeGrip.delete(side);
             return [side, {
               pose: controllerPose(pose.transform, heading),
               grip: grip && !editing && !releaseBeforeGrip.has(side),
@@ -412,7 +492,19 @@ start.onclick = async () => {
           updateCameras(cameraOrder.slice(0, cameraCount), true);
           nextCameraAt = now + 500;
         }
-        windows.render(viewer, now);
+        let badge = armsReady ? "遥操就绪" : "等待手柄";
+        let keys = "";
+        if (editing) {
+          badge = recording?.active ? "视图调整 · 仍在录制" : "遥操暂停 · 调整视图";
+          keys = "YB";
+        } else if (recording?.selected) {
+          if (recording.reviewing) badge = "待验收";
+          else if (recording.active) badge = `录制中 ${Math.floor(recording.duration)} 秒 · 结束`;
+          else if (recording.start) badge = `${recording.task} · 开始录制`;
+          else badge = `${recording.task} · 等待就绪`;
+          if (recording.start || recording.finish) keys = "XA";
+        }
+        windows.render(viewer, now, badge, recording?.active, keys);
         session.requestAnimationFrame(frame);
       } catch (error) {
         finish(state, error.message, true);
