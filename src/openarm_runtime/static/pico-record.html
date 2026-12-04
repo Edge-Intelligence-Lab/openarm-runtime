@@ -306,7 +306,7 @@ async function command(action, payload = {}) {
 
 async function connect(token) {
   try {
-    await request("/access", {token});
+    if (token !== undefined) await request("/access", {token});
     apply(await request("/record/status"));
     connected = true;
     get("token").value = "";
@@ -343,9 +343,8 @@ async function refresh() {
   setTimeout(refresh, 500);
 }
 if (document.body.hasAttribute("data-passwordless")) {
-  get("token").required = false;
-  get("token").closest("label").hidden = true;
-  connect("");
+  get("login").hidden = true;
+  connect();
 } else {
   request("/record/status").then(data => {
     connected = true;

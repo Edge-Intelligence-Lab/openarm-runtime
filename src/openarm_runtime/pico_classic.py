@@ -396,7 +396,7 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
 
     # A hardware session is an exclusive websocket lifetime, including cleanup.
     owner = asyncio.Lock()
-    token = token or secrets.token_urlsafe(24)
+    token = None if passwordless else (token or secrets.token_urlsafe(24))
     cameras = cameras if cameras is not None else ({"head": camera} if camera is not None else {})
     chains = chain if isinstance(chain, dict) else {"right": chain}
     sides = tuple(side for side in SIDES if side in chains)
@@ -432,7 +432,8 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
     def access_response():
         response = web.json_response({"camera": "head" in cameras, "cameras": list(cameras),
                                       "sides": sides, "revision": revision}, headers=no_cache)
-        response.set_cookie("pico_video", token, secure=True, httponly=True, samesite="Strict")
+        if token is not None:
+            response.set_cookie("pico_video", token, secure=True, httponly=True, samesite="Strict")
         return response
 
     async def index(request):
@@ -448,7 +449,7 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
         if recorder is not None:
             return await recorder.video(request, name, token)
         device_path = cameras.get(name)
-        if device_path is None or request.cookies.get("pico_video") != token:
+        if device_path is None or (token is not None and request.cookies.get("pico_video") != token):
             raise web.HTTPNotFound()
         import cv2
 
@@ -501,7 +502,7 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
     async def control(request):
         nonlocal active_sessions, active_socket
         if (request.headers.get("Origin") != f"https://{request.host}"
-                or request.cookies.get("pico_video") != token):
+                or (token is not None and request.cookies.get("pico_video") != token)):
             raise web.HTTPForbidden()
         if owner.locked():
             raise web.HTTPConflict(text="An operator session is active")

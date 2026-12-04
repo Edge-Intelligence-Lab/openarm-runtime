@@ -162,7 +162,7 @@ class PicoCollection:
 
 
 def authenticated(request, token):
-    return compare_digest(request.cookies.get("pico_video", "").encode(), token.encode())
+    return token is None or compare_digest(request.cookies.get("pico_video", "").encode(), token.encode())
 
 
 def load_presets(path):

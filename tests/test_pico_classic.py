@@ -268,6 +268,21 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await command("review", episode_id=interrupted["episode_id"],
                                                 accepted=True, outcome="success")).status, 409)
 
+    async def test_passwordless_laptop_needs_no_access_cookie(self):
+        from openarm_collection import Collection
+
+        with TemporaryDirectory() as root:
+            collection = Collection(Path(root))
+            try:
+                async with TestClient(TestServer(application(collection=collection, passwordless=True))) as client:
+                    response = await client.get("/record/status")
+                    self.assertEqual(response.status, 200)
+                    origin = f"https://{client.make_url('/').raw_authority}"
+                    response = await client.post("/record/start", headers={"Origin": origin}, json={})
+                    self.assertEqual(response.status, 409)  # Reached preset validation, not authentication.
+            finally:
+                collection.close()
+
     async def test_start_exit_loss_and_explicit_restart(self):
         response = await self.client.get("/")
         self.assertEqual(response.status, 200)
@@ -392,7 +407,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("data-passwordless", page)
             self.assertIn(f'<meta name="pico-revision" content="{revision}">', page)
             self.assertEqual((await client.get("/pico-windows.js")).status, 200)
-            headers["Cookie"] = f"pico_video={access.cookies['pico_video'].value}"
+            self.assertNotIn("pico_video", access.cookies)
             async with client.ws_connect("/input", headers=headers) as socket:
                 await socket.send_str(CONTROL_START)
                 left, right = json.loads(POSE), json.loads(POSE)
