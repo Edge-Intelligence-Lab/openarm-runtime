@@ -529,7 +529,7 @@ start.onclick = async () => {
     }
 
     function frame(now, xrFrame) {
-      if (active !== state || state.socket !== socket) return;
+      if (active !== state) return;
       try {
         const viewer = session.visibilityState === "visible" ? xrFrame.getViewerPose(space) : null;
         if (!heading && viewer) heading = inverseHeading(viewer.transform.orientation);
