@@ -63,6 +63,31 @@ uv run openarm-runtime --config /path/to/classic.json pico-classic \
   --camera /dev/v4l/by-path/HEAD_RGB_DEVICE
 ```
 
+### One private deployment file
+
+`--profile` also accepts an `openarm.pico-deployment/1` JSON with the complete
+configuration for one workstation and robot. Its fields are:
+
+- `config`: the contents of Classic JSON, with the `gravity` paths omitted.
+- `gravity_profiles`: left/right keys with the contents of each arm's gravity
+  JSON. `ik_profile` contains the left/right IK definitions.
+- `collection_profile`: recording settings, with an inline `cameras` array
+  instead of `video_profile`. `recording_presets` contains the task map.
+- `tls`: `cert` and `key` as PEM strings and `token` as the token string
+  (omit the token only when `passwordless` is `true`).
+- `runtime_python`: the interpreter path used by `launch.py`. `host`, `port`,
+  and `allow_unreadable_mode` have the same meaning as in the startup JSON.
+
+Keep this file private (`chmod 600`), outside Git. Model assets such as URDFs
+and the Python environment are referenced by path; they are not copied into
+the file. Relative paths resolve from the deployment JSON directory. Transfer
+the private file over an authenticated channel. The CA signing key is not
+needed at runtime. Use `--smoke` to validate without opening devices.
+
+```sh
+python3 examples/pico-classic/launch.py /path/to/workstation.pico.json
+```
+
 The cameras are optional. Use `--left-wrist-camera` and `--right-wrist-camera`
 with the corresponding stable V4L2 device paths to place wrist windows beside
 the head view. In immersive mode, press left **Y** or right **B** to pause

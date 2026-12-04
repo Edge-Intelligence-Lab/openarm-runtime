@@ -675,7 +675,7 @@ def configure(parser):
     parser.add_argument("--smoke", action="store_true", help="Check installation without opening devices")
 
 
-def startup_options(args):
+def startup_options(args, data=None):
     paths = ("config", "ik_profile", "cert", "key", "token_file", "collection_profile", "recording_presets")
     switches = ("passwordless", "allow_unreadable_mode")
     strings = ("host", "camera", "left_wrist_camera", "right_wrist_camera")
@@ -686,7 +686,8 @@ def startup_options(args):
                 values.get(name) for name in switches):
             raise ValueError("--profile cannot be combined with individual startup options")
         path = args.profile.expanduser().resolve()
-        data = json.loads(path.read_text(encoding="utf-8"))
+        if data is None:
+            data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("PICO startup profile must be a JSON object")
         if unknown := data.keys() - set(options):
@@ -712,10 +713,22 @@ def startup_options(args):
 
 
 def launch(args):
+    if args.profile is not None:
+        source = args.profile.expanduser().resolve()
+        data = json.loads(source.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("schema") == "openarm.pico-deployment/1":
+            from .pico_deployment import deployment_options
+
+            with deployment_options(data, source) as path:
+                return serve_classic(startup_options(Namespace(**{**vars(args), "profile": path})))
+        return serve_classic(startup_options(args, data))
+    return serve_classic(startup_options(args))
+
+
+def serve_classic(args):
     import ssl
     from aiohttp import web
 
-    args = startup_options(args)
     if args.smoke:
         app = application()
         assert any(route.resource.canonical == "/input" for route in app.router.routes())

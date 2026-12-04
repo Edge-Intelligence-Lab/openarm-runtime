@@ -27,6 +27,34 @@ POSE = json.dumps({"pose": [0, 0, 0, 0, 0, 0, 1], "grip": False, "trigger": Fals
 
 
 class StartupProfileTests(unittest.TestCase):
+    def test_single_deployment_resolves_embedded_profiles_and_removes_staged_secrets(self):
+        from openarm_runtime.pico_deployment import deployment_options
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "deployment.json"
+            source.touch(mode=0o600)
+            data = {"schema": "openarm.pico-deployment/1", "config": {"format": "classic"},
+                    "ik_profile": {"left": {"urdf": "models/arm.urdf"}},
+                    "gravity_profiles": {"left": {"urdf": "models/arm.urdf"}},
+                    "collection_profile": {"root": "recordings", "cameras": [{"name": "head", "device": "camera"}]},
+                    "recording_presets": {"test": {"task": "upright", "streams": ["robot/left"]}},
+                    "tls": {"cert": "certificate fixture", "key": "key fixture", "token": "token fixture"}}
+            with deployment_options(data, source) as startup:
+                config = json.loads(startup.read_text())
+                key = Path(config["key"])
+                self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(Path(config["ik_profile"]).read_text())["left"]["urdf"],
+                                 str(root / "models/arm.urdf"))
+                collection = json.loads(Path(config["collection_profile"]).read_text())
+                self.assertEqual(collection["root"], str(root / "recordings"))
+                self.assertEqual(json.loads(Path(collection["video_profile"]).read_text())["cameras"][0]["device"],
+                                 str(root / "camera"))
+            self.assertFalse(key.exists())
+            source.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "permissions"), deployment_options(data, source):
+                self.fail("A publicly readable deployment was accepted")
+
     def test_paths_resolve_relative_to_profile_and_flags_still_work(self):
         parser = ArgumentParser()
         parser.add_argument("--config", type=Path)
