@@ -31,6 +31,8 @@ class PreparationStartError(ValueError):
 
 
 class FixedJointPreparation:
+    max_arm_velocity_rad_s = .5
+
     def __init__(self, side, waypoints, *, velocity_rad_s=.25, acceleration_rad_s2=.75,
                  gripper_velocity_rad_s=.5, gripper_acceleration_rad_s2=1.,
                  settle_tolerance_rad=.015, settle_samples=5, settle_timeout_s=8.,
@@ -38,7 +40,8 @@ class FixedJointPreparation:
                  provenance=None, continuous_prefix=0, ready_correction_rad=None):
         if side not in ("left", "right") or not isinstance(waypoints, list) or not 1 <= len(waypoints) <= 32:
             raise ValueError("Preparation requires one selected arm and 1..32 waypoints")
-        for key, value, upper in (("velocity", velocity_rad_s, .5), ("acceleration", acceleration_rad_s2, 5.),
+        for key, value, upper in (("velocity", velocity_rad_s, self.max_arm_velocity_rad_s),
+                                  ("acceleration", acceleration_rad_s2, 5.),
                                   ("gripper velocity", gripper_velocity_rad_s, .5),
                                   ("gripper acceleration", gripper_acceleration_rad_s2, 5.),
                                   ("settle tolerance", settle_tolerance_rad, .15),

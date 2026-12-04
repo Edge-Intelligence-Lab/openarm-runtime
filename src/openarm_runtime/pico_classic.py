@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 from .config import Profile
 from .joints import JOINT_LIMITS
-from .table_return import DEFAULT_RETURN_VELOCITY, NoTableRoute, TableReturn, plan_table_return
+from .table_return import DEFAULT_RETURN_VELOCITY, MAX_RETURN_VELOCITY, NoTableRoute, TableReturn, plan_table_return
 
 LOG = logging.getLogger(__name__)
 INPUT_TIMEOUT = 0.25
@@ -320,6 +320,9 @@ def prepare_held_arm(session, arm, route, period, *, cancel=None):
 def planned_return_stage(request, session, arm, chain, bounds, period):
     from openarm_policy.preparation import FixedJointPreparation
 
+    class TableReturnStage(FixedJointPreparation):
+        max_arm_velocity_rad_s = MAX_RETURN_VELOCITY
+
     reference = tuple(arm.targets[mid] for mid in range(1, 9))
     deadline = time.monotonic() + 2
 
@@ -332,9 +335,9 @@ def planned_return_stage(request, session, arm, chain, bounds, period):
         if request.gripper is not None:
             points.append(dict(name="waiting_gripper", joints_rad=request.goal, gripper_rad=request.gripper))
         speed = request.table.get("velocity_rad_s", DEFAULT_RETURN_VELOCITY)
-        return FixedJointPreparation(request.side, points, velocity_rad_s=speed,
-                                     settle_tolerance_rad=math.radians(3),
-                                     continuous_prefix=len(path) if smooth else 0)
+        return TableReturnStage(request.side, points, velocity_rad_s=speed,
+                                settle_tolerance_rad=math.radians(3),
+                                continuous_prefix=len(path) if smooth else 0)
 
     def blend(path):
         stage = stage_for(path, smooth=True)

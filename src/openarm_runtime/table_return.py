@@ -6,6 +6,7 @@ import math
 from .cartesian import vector
 
 DEFAULT_RETURN_VELOCITY = math.radians(10)
+MAX_RETURN_VELOCITY = math.radians(30)
 
 
 class NoTableRoute(ValueError):
@@ -33,8 +34,8 @@ def validate_table(table):
         raise ValueError("Table return tool length exceeds 0.3 m")
     speed = vector([table.get("velocity_rad_s", DEFAULT_RETURN_VELOCITY)], 1,
                    "table return velocity", positive=True)[0]
-    if speed > .30:
-        raise ValueError("Table return velocity exceeds 0.30 rad/s")
+    if speed > MAX_RETURN_VELOCITY:
+        raise ValueError("Table return velocity exceeds 30 deg/s")
     return table
 
 
