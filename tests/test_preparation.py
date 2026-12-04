@@ -83,6 +83,33 @@ class PreparationTests(unittest.TestCase):
         self.assertTrue(stage.begin(observation(actual))["skipped_to_ready"])
         self.assertEqual(stage.step(observation(actual)).waypoint, "open")
 
+    def test_continuous_prefix_keeps_moving_through_waypoints_and_settles_before_gripper(self):
+        stage = recipe(continuous_prefix=3)
+        self.bind(stage)
+        actual = (0.,) * 8
+        stage.begin(observation(actual))
+        previous_velocity = actual
+        crossed = False
+        for frame in range(500):
+            step = stage.step(observation(actual, 10 + frame * .05))
+            velocity = tuple((a-b)/.05 for a, b in zip(step.values, actual))
+            self.assertTrue(all(abs(v) <= limit + 1e-8 for v, limit in zip(velocity, stage.speed)))
+            self.assertTrue(all(abs(v-prev)/.05 <= limit + 1e-8
+                                for v, prev, limit in zip(velocity, previous_velocity, stage.acceleration)))
+            if step.waypoint == "raise" and not crossed:
+                self.assertIsNone(step.arrival)
+                self.assertGreater(velocity[3], 0.)
+                crossed = True
+            if step.waypoint != "open":
+                self.assertEqual(step.values[7], 0.)
+            actual, previous_velocity = step.values, velocity
+            if step.completed:
+                break
+        else:
+            self.fail("Preparation did not complete")
+        self.assertTrue(crossed)
+        self.assertAlmostEqual(actual[7], .4)
+
     def test_not_ready_until_real_feedback_settles(self):
         stage = recipe(waypoints=[dict(name="small", joints_rad=[.02, 0, 0, .02, 0, 0, 0])],
                        settle_timeout_s=.1, settle_tolerance_rad=.001)

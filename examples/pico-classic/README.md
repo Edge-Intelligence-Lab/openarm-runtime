@@ -141,12 +141,14 @@ For a preset with `waiting_pose_rad` and `waiting_route`, the headset shows
 menu offers **双臂回零**. Release the grips, tilt either thumbstick to select a
 menu item, then press the index trigger to confirm. The route specifies a start region
 (`start_reference_rad`, `start_tolerance_rad`) and ordered joint `waypoints`.
-The arm settles at each waypoint before moving on, then reaches the target
-and sets the gripper opening. It refuses an out-of-region starting pose.
+The cylinder preset blends its intermediate waypoints at bounded speed and
+acceleration. The arm settles at the target before setting the gripper opening.
+It refuses an out-of-region starting pose.
 This is a fixed joint route, not collision planning; confirm clearance.
 After arrival at the waiting pose, the same motor control session holds the
 pose and hands control to manual following without disabling the arm.
 The same menu controls start, end, and review a recording.
+Select **退出遥操** in the menu to exit when no recording is running.
 
 The recorder saves validated arm exchanges and configured sensor streams
 through the [existing raw collection format](../../docs/collection.md).

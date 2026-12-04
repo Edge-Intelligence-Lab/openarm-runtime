@@ -538,6 +538,9 @@ start.onclick = async () => {
             }
           }]);
         }
+        if (!recording?.active && ["pending", "done"].includes(waitingPhase)) {
+          actions.push(["退出遥操", () => finish(state, "已退出遥操。")]);
+        }
         const gripsReleased = !hands.some(({gamepad}) => gamepad.buttons[1]?.pressed);
         const clicked = windows.selectAction(viewer, hands, actions, gripsReleased && !layoutHand);
         if (active !== state) return;

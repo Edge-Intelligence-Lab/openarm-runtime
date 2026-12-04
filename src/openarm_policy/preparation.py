@@ -31,7 +31,7 @@ class FixedJointPreparation:
                  gripper_velocity_rad_s=.5, gripper_acceleration_rad_s2=1.,
                  settle_tolerance_rad=.015, settle_samples=5, settle_timeout_s=8.,
                  maximum_duration_s=120., start_reference_rad=None, start_tolerance_rad=.75,
-                 provenance=None):
+                 provenance=None, continuous_prefix=0):
         if side not in ("left", "right") or not isinstance(waypoints, list) or not 1 <= len(waypoints) <= 32:
             raise ValueError("Preparation requires one selected arm and 1..32 waypoints")
         for key, value, upper in (("velocity", velocity_rad_s, .5), ("acceleration", acceleration_rad_s2, 5.),
@@ -67,6 +67,12 @@ class FixedJointPreparation:
                                        tcp_tolerance=tcp))
         if len({w["name"] for w in self.waypoints}) != len(self.waypoints):
             raise ValueError("Preparation waypoint names must be unique")
+        if (type(continuous_prefix) is not int or not 0 <= continuous_prefix <= len(self.waypoints)
+                or any(w["gripper_rad"] is not None or w["tcp_tolerance"] is not None
+                       for w in self.waypoints[:continuous_prefix])):
+            raise ValueError("Continuous waypoints must hold the gripper and use joint arrival")
+        self.continuous_prefix = continuous_prefix
+        self.curve = None
         self.speed = (float(velocity_rad_s),)*7 + (float(gripper_velocity_rad_s),)
         self.acceleration = (float(acceleration_rad_s2),)*7 + (float(gripper_acceleration_rad_s2),)
         self.tolerance, self.stable_count = settle_tolerance_rad, settle_samples
@@ -79,7 +85,8 @@ class FixedJointPreparation:
                              acceleration_rad_s2=list(self.acceleration),
                              settle_tolerance_rad=settle_tolerance_rad, settle_samples=settle_samples,
                              settle_timeout_s=settle_timeout_s, maximum_duration_s=maximum_duration_s,
-                             start_reference_rad=self.start_reference, start_tolerance_rad=start_tolerance_rad)
+                             start_reference_rad=self.start_reference, start_tolerance_rad=start_tolerance_rad,
+                             continuous_prefix=continuous_prefix)
         self.spec = None
         self.started = False
         self.finished = False
@@ -145,7 +152,10 @@ class FixedJointPreparation:
         self.origin = self.last = origin
         self.started_at = observation.captured_at
         self.started = True
-        self._segment()
+        if self.index == 0 and self.continuous_prefix > 1:
+            self._continuous_segment()
+        else:
+            self._segment()
         return dict(initial_joints_rad=list(actual), initial_command_rad=list(origin), skipped_to_ready=at_ready,
                     metadata=self.metadata, planned_motion_s=self.planned_remaining(origin))
 
@@ -160,7 +170,12 @@ class FixedJointPreparation:
 
     def planned_remaining(self, origin):
         duration = 0.
-        for waypoint in self.waypoints[self.index:]:
+        start = self.index
+        if self.curve is not None:
+            duration = self.ticks * self.period
+            origin = self.goal
+            start += 1
+        for waypoint in self.waypoints[start:]:
             goal = waypoint["joints_rad"] + (origin[7] if waypoint["gripper_rad"] is None else waypoint["gripper_rad"],)
             duration += self.segment_ticks(origin, goal)*self.period
             origin = goal
@@ -168,7 +183,35 @@ class FixedJointPreparation:
             raise ValueError("Preparation plan exceeds maximum_duration_s")
         return duration
 
+    def _continuous_segment(self):
+        import numpy as np
+        from scipy.interpolate import CubicHermiteSpline, PchipInterpolator
+
+        points = [self.origin, *(w["joints_rad"] + (self.origin[7],)
+                                  for w in self.waypoints[:self.continuous_prefix])]
+        times = np.r_[0., np.cumsum([self.segment_ticks(a, b) * self.period
+                                    for a, b in zip(points, points[1:])])]
+        tangents = PchipInterpolator(times, points).derivative()(times)
+        tangents[[0, -1]] = 0.
+        curve = CubicHermiteSpline(times, points, tangents)
+        cubic, quadratic, linear, _ = curve.c
+        duration = np.diff(times)[:, None]
+        critical = np.zeros_like(cubic)
+        np.divide(-quadratic, 3 * cubic, out=critical, where=cubic != 0)
+        critical = np.clip(critical, 0, duration)
+        peak_speed = np.maximum(np.abs(tangents[:-1]), np.abs(tangents[1:]))
+        peak_speed = np.maximum(peak_speed, np.abs((3 * cubic * critical + 2 * quadratic) * critical + linear))
+        peak_acceleration = np.maximum(np.abs(2 * quadratic), np.abs(6 * cubic * duration + 2 * quadratic))
+        scale = max(1., float(np.max(peak_speed / self.speed)),
+                    math.sqrt(float(np.max(peak_acceleration / self.acceleration))))
+        self.index = self.continuous_prefix - 1
+        self._segment()
+        self.ticks = math.ceil(times[-1] * scale / self.period)
+        self.curve = curve
+        self.curve_times = times
+
     def _segment(self):
+        self.curve = None
         waypoint = self.waypoints[self.index]
         self.goal = waypoint["joints_rad"] + (self.origin[7] if waypoint["gripper_rad"] is None else waypoint["gripper_rad"],)
         self.ticks = self.segment_ticks(self.origin, self.goal)
@@ -186,13 +229,20 @@ class FixedJointPreparation:
             raise RuntimeError("Preparation tracking error exceeded")
         u = min(1., self.frame/self.ticks)
         blend = u*u*u*(10 + u*(-15 + 6*u))
-        command = tuple(a + blend*(b-a) for a, b in zip(self.origin, self.goal))
+        if self.curve is None:
+            command = tuple(a + blend*(b-a) for a, b in zip(self.origin, self.goal))
+        else:
+            command = tuple(float(value) for value in self.curve(u * self.curve_times[-1]))
         self.spec.validate(command)
         if any(abs(a-b) > speed*self.period+1e-9 for a, b, speed in zip(command, self.last, self.speed)):
             raise RuntimeError("Preparation command velocity exceeded")
         self.last = command
         waypoint = self.waypoints[self.index]["name"]
         progress = (self.index + u)/len(self.waypoints)
+        if self.curve is not None and self.frame < self.ticks:
+            index = sum(u * self.curve_times[-1] >= t for t in self.curve_times[1:])
+            waypoint = self.waypoints[index]["name"]
+            progress = u * self.continuous_prefix / len(self.waypoints)
         completed = False
         arrival = None
         if self.frame >= self.ticks:

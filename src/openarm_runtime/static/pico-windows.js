@@ -90,10 +90,17 @@ export function createCameraWindows(session, streams, initialScale) {
       return false;
     }
     const axes = hands.flatMap(({gamepad}) => [gamepad.axes[2] || 0, gamepad.axes[3] || 0]);
-    const direction = axes.reduce((largest, axis) => Math.abs(axis) > Math.abs(largest) ? axis : largest, 0);
+    const strongest = axes.reduce((index, axis, i) => Math.abs(axis) > Math.abs(axes[index]) ? i : index, 0);
+    const direction = axes[strongest];
     if (Math.abs(direction) < .25) stickArmed = true;
     if (stickArmed && Math.abs(direction) > .65) {
-      focusedAction = (focusedAction + Math.sign(direction) + actions.length) % actions.length;
+      const columns = Math.min(3, actions.length);
+      if (strongest % 2 && actions.length > columns) {
+        const otherRow = focusedAction < columns ? focusedAction + columns : focusedAction - columns;
+        focusedAction = Math.min(otherRow, actions.length - 1);
+      } else {
+        focusedAction = (focusedAction + Math.sign(direction) + actions.length) % actions.length;
+      }
       stickArmed = false;
     }
     const pressed = hands.some(({gamepad}) => gamepad.buttons[0]?.pressed);
@@ -125,7 +132,8 @@ export function createCameraWindows(session, streams, initialScale) {
       badge = {canvas, context, texture};
     }
     const {canvas, context, texture} = badge;
-    canvas.height = actions.length ? 192 : 96;
+    const columns = Math.min(3, actions.length);
+    canvas.height = 96 + (columns ? Math.ceil(actions.length / columns) * 96 : 0);
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.fillStyle = recording ? "#4a272d" : "#15252b";
     context.beginPath();
@@ -151,15 +159,16 @@ export function createCameraWindows(session, streams, initialScale) {
     context.fillText(text, canvas.width / 2 + (keys ? 53 : 0), 48,
                      canvas.width - (keys ? 135 : 30));
     actions.forEach(([label], index) => {
-      const width = (canvas.width - 24) / actions.length;
-      const x = 12 + index * width;
+      const width = (canvas.width - 24) / columns;
+      const x = 12 + (index % columns) * width;
+      const y = 100 + Math.floor(index / columns) * 96;
       context.fillStyle = index === focusedAction ? "#8be2d2" : "#30474d";
       context.beginPath();
-      context.roundRect(x + 4, 100, width - 8, 76, 12);
+      context.roundRect(x + 4, y, width - 8, 76, 12);
       context.fill();
       context.fillStyle = index === focusedAction ? "#102b24" : "#dcfff6";
       context.font = "30px sans-serif";
-      context.fillText(label, x + width / 2, 138, width - 20);
+      context.fillText(label, x + width / 2, y + 38, width - 20);
     });
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
@@ -210,7 +219,7 @@ export function createCameraWindows(session, streams, initialScale) {
         gl.bindTexture(gl.TEXTURE_2D, badge.texture);
         gl.uniform3fv(uniforms.center, badgeView.center);
         gl.uniform3fv(uniforms.right, mul(badgeView.right, .58));
-        gl.uniform3fv(uniforms.up, mul(badgeView.up, actions.length ? .145 : .0725));
+        gl.uniform3fv(uniforms.up, mul(badgeView.up, .58 * badge.canvas.height / badge.canvas.width));
         gl.uniform1i(uniforms.selected, 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }

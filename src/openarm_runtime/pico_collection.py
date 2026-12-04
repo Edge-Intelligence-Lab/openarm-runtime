@@ -217,16 +217,20 @@ def waiting_stage(preset):
     required = {"start_reference_rad", "start_tolerance_rad", "waypoints"}
     tuning = {"velocity_rad_s", "gripper_velocity_rad_s", "settle_tolerance_rad"}
     if (len(pose) != 1 or not isinstance(route, dict)
-            or not required <= route.keys() or route.keys() - required - tuning
+            or not required <= route.keys() or route.keys() - required - tuning - {"continuous"}
             or route["start_reference_rad"] is None
             or not isinstance(route["waypoints"], list) or not route["waypoints"]):
         raise ValueError("Waiting position requires a fixed single-arm route and a start region")
     side, joints = next(iter(pose.items()))
     intermediates = route["waypoints"]
+    continuous = route.get("continuous", False)
+    if type(continuous) is not bool:
+        raise ValueError("Waiting route continuous must be a boolean")
     stage = FixedJointPreparation(
         side, [*intermediates, {"name": "task_ready", "joints_rad": joints[:7]},
                {"name": "ready_gripper", "joints_rad": joints[:7], "gripper_rad": joints[7]}],
         start_reference_rad=route["start_reference_rad"], start_tolerance_rad=route["start_tolerance_rad"],
+        continuous_prefix=len(intermediates) + 1 if continuous else 0,
         **({"velocity_rad_s": .30, "gripper_velocity_rad_s": .30, "settle_tolerance_rad": math.radians(3)}
            | {key: route[key] for key in tuning if key in route}),
     )
