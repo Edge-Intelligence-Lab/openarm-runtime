@@ -26,7 +26,7 @@ def deployment_options(data, source):
             data.setdefault("passwordless", "token" not in pico["tls"])
     required = {"config", "ik_profile", "gravity_profiles", "tls"}
     optional = {"runtime_python", "can_service", "host", "port", "allow_unreadable_mode", "passwordless",
-                "collection_profile", "recording_presets"}
+                "collection_profile", "recording_presets", "task_profile"}
     if not required <= data.keys() or data.keys() - required - optional - {"schema"}:
         raise ValueError("Invalid PICO deployment fields")
     options = {key: data[key] for key in ("host", "port", "allow_unreadable_mode", "passwordless") if key in data}
@@ -83,7 +83,14 @@ def deployment_options(data, source):
                 if sensor.get("device"):
                     sensor["device"] = resolved(sensor["device"])
             options["collection_profile"] = stage("collection", collection)
-        if "recording_presets" in data:
+        if "task_profile" in data:
+            if "recording_presets" in data:
+                raise ValueError("Choose task_profile or recording_presets, not both")
+            task = data["task_profile"]
+            if not isinstance(task, str) or not task.strip():
+                raise ValueError("task_profile must be a path")
+            options["recording_presets"] = resolved(task)
+        elif "recording_presets" in data:
             presets = data["recording_presets"]
             if isinstance(presets, str) and presets.strip():
                 options["recording_presets"] = resolved(presets)

@@ -167,7 +167,10 @@ def authenticated(request, token):
 
 
 def load_presets(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and isinstance(data.get("task"), str):
+        return {path.stem: data}
+    return data
 
 
 def validate_presets(presets, available):
@@ -211,8 +214,10 @@ def waiting_stage(preset):
 
     pose = preset.get("waiting_pose_rad", {})
     route = preset.get("waiting_route")
+    required = {"start_reference_rad", "start_tolerance_rad", "waypoints"}
+    tuning = {"velocity_rad_s", "gripper_velocity_rad_s", "settle_tolerance_rad"}
     if (len(pose) != 1 or not isinstance(route, dict)
-            or route.keys() != {"start_reference_rad", "start_tolerance_rad", "waypoints"}
+            or not required <= route.keys() or route.keys() - required - tuning
             or route["start_reference_rad"] is None
             or not isinstance(route["waypoints"], list) or not route["waypoints"]):
         raise ValueError("Waiting position requires a fixed single-arm route and a start region")
@@ -222,7 +227,8 @@ def waiting_stage(preset):
         side, [*intermediates, {"name": "task_ready", "joints_rad": joints[:7]},
                {"name": "ready_gripper", "joints_rad": joints[:7], "gripper_rad": joints[7]}],
         start_reference_rad=route["start_reference_rad"], start_tolerance_rad=route["start_tolerance_rad"],
-        velocity_rad_s=.30, gripper_velocity_rad_s=.30, settle_tolerance_rad=math.radians(3),
+        **({"velocity_rad_s": .30, "gripper_velocity_rad_s": .30, "settle_tolerance_rad": math.radians(3)}
+           | {key: route[key] for key in tuning if key in route}),
     )
     return stage
 

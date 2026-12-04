@@ -60,9 +60,9 @@ with `--profile` instead of individual flags. Its fields are:
 - `gravity_profiles`: left/right keys with the contents of each arm's gravity
   JSON. `ik_profile` contains the left/right IK definitions.
 - `collection_profile`: recording settings, with an inline `cameras` array
-  instead of `video_profile`. Set `recording_presets` to `recording-presets.json`
-  to use the task list beside the deployment file. Edit the task list separately
-  from the hardware configuration; restart the service to load changes.
+  instead of `video_profile`. Set `task_profile` to `tasks/cylinder-upright.json`
+  in a deployment file under `config/`. To switch tasks, point it at another
+  task JSON and restart the service.
 - `pico`: the listener's `host` and optional `port`, plus `tls` with `cert`
   and `key` as PEM strings. On the lab LAN, omit `tls.token` for passwordless
   operation. To require a connection password, set `tls.token`; HTTPS is used
@@ -120,7 +120,7 @@ and `right` (or `left_wrist` and `right_wrist`) to show them in PICO.
 The collection process owns these devices and provides the same captures for
 preview. Use the `tactile` extra if the profile includes tactile sensors.
 
-The [task preset](../../config/recording-presets.json) saves the left arm, left
+The [cylinder task profile](../../config/tasks/cylinder-upright.json) saves the left arm, left
 wrist camera and head camera for `圆柱扶正`. Use exact stream names from the machine
 profile. If that wrist camera is named `left_wrist`, set `camera/left_wrist` in the
 preset. Other examples of stream names are `robot/right` and `tactile/left_pad`.
