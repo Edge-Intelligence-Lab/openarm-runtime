@@ -48,6 +48,7 @@ class InputSession:
         self.lock = threading.Lock()
         self.ready = threading.Event()
         self.arm_ready = threading.Event()
+        self.preparation_sampling = threading.Event()
         self.preparation = None
         self.observe = None
         self.stopped = False
@@ -300,6 +301,7 @@ def prepare_held_arm(session, arm, route, period):
         if session.cancelled():
             break
         arm.track(dict(enumerate(step.values, 1)))
+        session.preparation_sampling.set()
         if step.completed:
             return step.values
         delay = period - (time.monotonic() - started)
@@ -591,6 +593,9 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                     if not home_available:
                         await socket.send_json({"error": "Calibrated zero requires both arms"})
                         return socket
+                    if recorder is not None and recorder.collection.status_snapshot()["episode_id"]:
+                        await socket.send_json({"error": "请先结束录制并完成验收"})
+                        return socket
                     active_socket = socket
                     try:
                         session = calibrated_home_session(profile, allow_unreadable_mode=allow_unreadable_mode)
@@ -637,7 +642,8 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                             session.stop(reason)
                             if recorder is not None:
                                 recorder.set_tracking(name for name, current in sessions.items()
-                                                      if current.arm_ready.is_set() and not current.stopped)
+                                                       if (current.arm_ready.is_set() or current.preparation_sampling.is_set())
+                                                       and not current.stopped)
                             if reason in INPUT_LOSS_REASONS and (session.preparation is None or session.arm_ready.is_set()):
                                 reconnectable_arms.add(side)
                             elif session.preparation is not None and not session.arm_ready.is_set():
@@ -670,7 +676,8 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                         sessions[side].submit(*sample)
                     if recorder is not None:
                         recorder.set_tracking(side for side, session in sessions.items()
-                                              if session.arm_ready.is_set() and not session.stopped)
+                                               if (session.arm_ready.is_set() or session.preparation_sampling.is_set())
+                                               and not session.stopped)
                     await socket.send_json({"arms": {
                         side: session.stop_reason or "stopped" if session.stopped else
                         "ready" if session.arm_ready.is_set() else

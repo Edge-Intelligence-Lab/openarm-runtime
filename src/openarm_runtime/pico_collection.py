@@ -172,8 +172,29 @@ class PicoCollection:
             data = await asyncio.to_thread(episode_history, self.collection.root, key, self.presets.get(key))
             return web.json_response(data, headers=headers)
 
+        async def sensor_preview(request):
+            if not authenticated(request, token):
+                raise web.HTTPForbidden()
+            preset = self.presets.get(request.query.get("preset"), {})
+            names = [name for group in preset.get("preview", {}).values() for name in group.get("tactile", [])]
+            if not names:
+                return web.json_response({}, headers=headers)
+            from time import monotonic
+            from paxini_sdk.sensor_registry import load_points
+            from openarm_tactile.source import SENSOR
+
+            now = monotonic()
+            values = {}
+            for name in names:
+                sample = self.collection.tactile_preview.get(name)
+                if sample is not None and 0 <= now - sample[0] <= self.collection.streams[name]["max_age_s"]:
+                    values[name] = sample[1]
+            return web.json_response(dict(points=[list(point) for point in load_points(SENSOR)], values=values),
+                                     headers=headers)
+
         app.add_routes([web.get("/record/panel", panel), web.get("/record/status", status),
                         web.get("/record/history", history),
+                        web.get("/record/sensor-preview", sensor_preview),
                         web.post("/record/{action}", command)])
 
 

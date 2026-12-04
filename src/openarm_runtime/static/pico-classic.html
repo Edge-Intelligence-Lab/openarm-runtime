@@ -334,9 +334,15 @@ start.onclick = async () => {
     let cameraVisible = true;
     const cameraOrder = ["head", "left", "right"].filter(name => cameras.includes(name));
     let cameraCount = 0;
-    let nextCameraAt = Infinity;
+    let nextCameraAt = performance.now() + 500;
     let armsReady = false;
-    const windows = createCameraWindows(session, new Map(cameras.map(name => [name, images.get(name)])), 1);
+    const preview = recordingState?.preview;
+    const windows = createCameraWindows(session, new Map(cameras.map(name => [name, images.get(name)])), 1, preview);
+    const hasTactilePreview = Object.values(preview ?? {}).some(group => group.tactile?.length);
+    const previewKey = recordingState?.presetKey;
+    let tactile;
+    let tactilePending = false;
+    let nextTactileAt = 0;
     let headingHint = "";
     let lastHeadingHint = "";
     let headingHintUntil = 0;
@@ -344,6 +350,7 @@ start.onclick = async () => {
     function toggleCameras() {
       cameraVisible = !cameraVisible;
       if (!cameraVisible) {
+        tactile = undefined;
         cameraCount = 0;
         updateCameras([], false);
       }
@@ -369,6 +376,11 @@ start.onclick = async () => {
     let retryAt = Infinity;
     let retryDelay = 250;
     let socketDeadline = Infinity;
+    let switching = false;
+    let recordRequestedUntil = 0;
+    let previousRecordingPhase;
+    let shownWaitingError = "";
+    let waitingErrorUntil = 0;
     let layoutPress;
     let layoutArmed = false;
     const reviewChoices = ["success", "failure", "discard"];
@@ -461,7 +473,31 @@ start.onclick = async () => {
     if (!waitingPreset) void openControl();
 
     function moveBeforeFollowing(command) {
-      if (waitingPhase !== "pending") return;
+      if (switching || !["pending", "done"].includes(waitingPhase)) return;
+      const previous = state.socket;
+      if (previous) {
+        if (previous.readyState !== WebSocket.OPEN) return;
+        switching = true;
+        socketDeadline = performance.now() + 5000;
+        previous.onmessage = null;
+        previous.onclose = event => {
+          if (active !== state || state.socket !== previous) return;
+          state.socket = null;
+          switching = false;
+          armsReady = false;
+          waitingPhase = "pending";
+          if (event.code === 1000) moveBeforeFollowing(command);
+          else waitingError = "控制连接异常，未启动回位";
+        };
+        previous.send("stop");
+        return;
+      }
+      retryAt = Infinity;
+      armsReady = false;
+      for (const side of sides) {
+        waitForNeutral.add(side);
+        releaseBeforeGrip.add(side);
+      }
       waitingPhase = command === "home" ? "homing" : "moving";
       waitingError = "";
       if (command !== "home") {
@@ -471,23 +507,29 @@ start.onclick = async () => {
       const socket = new WebSocket("wss://" + location.host + "/input");
       state.socket = socket;
       let arrived = false;
-      socket.onopen = () => socket.send(command);
+      socket.onopen = () => {
+        if (active === state && state.socket === socket) socket.send(command);
+      };
       socket.onmessage = ({data}) => {
         const reply = JSON.parse(data);
         if (reply.error) waitingError = reply.error;
         arrived ||= reply.home === "complete";
       };
       socket.onclose = () => {
-        if (active !== state) return;
+        if (active !== state || state.socket !== socket) return;
         state.socket = null;
         waitingPhase = "pending";
-        if (arrived) waitingError = "已回零 · 可前往等待位";
-        else if (!waitingError) waitingError = "回位已停止";
+        if (arrived && !waitingPreset) {
+          waitingPhase = "done";
+          void openControl();
+        } else if (arrived) {
+          waitingError = "";
+        } else if (!waitingError) waitingError = "回位已停止";
       };
     }
 
     function frame(now, xrFrame) {
-      if (active !== state) return;
+      if (active !== state || state.socket !== socket) return;
       try {
         const viewer = session.visibilityState === "visible" ? xrFrame.getViewerPose(space) : null;
         if (!heading && viewer) heading = inverseHeading(viewer.transform.orientation);
@@ -515,40 +557,69 @@ start.onclick = async () => {
         }
         const post = data => recordingFrame?.contentWindow.postMessage(data, location.origin);
         const review = outcome => post({recordingReview: {outcome, episode: recording.episode}});
-        const actions = waitingPhase === "pending" ? [
-          ...(home.hidden ? [] : [["双臂回零", () => moveBeforeFollowing("home")]]),
-          ["前往等待位", () => moveBeforeFollowing("wait/" + waitingPreset)]
-        ] : waitingPhase !== "done" ? [["停止回位", () => {
-            if (state.socket?.readyState === WebSocket.OPEN) state.socket.send("stop");
-            else state.socket?.close();
-          }]]
-          : recording?.reviewReady ? (recording.canAccept ? reviewChoices : ["discard"])
-            .map(outcome => [reviewLabels[outcome], () => review(outcome)])
-          : recording?.finish ? [["结束录制", () => post({recordingToggle: true})]]
-          : recording?.start ? [["开始录制", () => post({recordingToggle: true})]] : [];
-        actions.push([cameraVisible ? "隐藏相机" : "显示相机", toggleCameras]);
-        if (waitingPhase === "pending" || waitingPhase === "done") {
-          actions.push(["标定方向", () => {
+        if (recordRequestedUntil && (now >= recordRequestedUntil || recording?.start)) {
+          if (recording?.start) post({recordingToggle: true});
+          else waitingError = "录制数据流未就绪";
+          recordRequestedUntil = 0;
+        }
+        const moving = waitingPhase === "moving" || waitingPhase === "homing";
+        const canMove = !switching && !moving && !recordRequestedUntil && !recording?.active && !recording?.reviewing
+          && (!state.socket || (armsReady && state.socket.readyState === WebSocket.OPEN));
+        const stopMove = () => {
+          if (state.socket?.readyState === WebSocket.OPEN) state.socket.send("stop");
+          else state.socket?.close();
+        };
+        const canStartWithoutWait = waitingPhase === "pending" && !state.socket && recording?.selected;
+        const recordAction = () => {
+          waitingError = "";
+          if (recording?.finish || recording?.start) post({recordingToggle: true});
+          else if (canStartWithoutWait) {
+            waitingPhase = "done";
+            recordRequestedUntil = now + 8000;
+            void openControl();
+          }
+        };
+        const actions = [
+          waitingPhase === "homing" ? ["停止回位", stopMove, false, "home"]
+            : ["双臂回零", () => moveBeforeFollowing("home"), home.hidden || !canMove, "home"],
+          waitingPhase === "moving" ? ["停止回位", stopMove, false, "wait"]
+            : ["前往等待位", () => moveBeforeFollowing("wait/" + waitingPreset), !waitingPreset || !canMove, "wait"],
+          [recording?.active ? "结束录制" : "开始录制", recordAction,
+            switching || !!recordRequestedUntil || !!recording?.reviewing ||
+              !(recording?.finish || recording?.start || canStartWithoutWait), "record"],
+          ...reviewChoices.map(outcome => [reviewLabels[outcome], () => review(outcome),
+            !recording?.reviewReady || (!recording.canAccept && outcome !== "discard"), outcome]),
+          [cameraVisible ? "隐藏预览" : "显示预览", toggleCameras, false, "preview"],
+          ["标定方向", () => {
             const calibrated = inverseHeading(viewer.transform.orientation);
             headingHint = calibrated ? "方向已标定" : "请平视后重试";
             if (calibrated) {
               heading = calibrated;
               for (const side of sides) releaseBeforeGrip.add(side);
             }
-          }]);
-        }
-        if (!recording?.active && ["pending", "done"].includes(waitingPhase)) {
-          actions.push(["退出遥操", () => finish(state, "已退出遥操。")]);
+          }, switching || moving, "heading"],
+          ["退出遥操", () => finish(state, "已退出遥操。"), switching || moving || !!recording?.active, "exit"],
+        ];
+        const recordingPhase = recording?.reviewReady ? "review" : recording?.active ? "active" : "idle";
+        if (previousRecordingPhase !== recordingPhase) {
+          if (recordingPhase === "review") windows.focus(actions, recording.canAccept ? "success" : "discard");
+          else if (previousRecordingPhase !== undefined) windows.focus(actions, "record");
+          else windows.focus(actions, waitingPreset ? "wait" : "record");
+          previousRecordingPhase = recordingPhase;
         }
         const gripsReleased = !hands.some(({gamepad}) => gamepad.buttons[1]?.pressed);
         const clicked = windows.selectAction(viewer, hands, actions, gripsReleased && !layoutHand);
         if (active !== state) return;
-        const paused = waitingPhase !== "done" || clicked || Boolean(layoutPress) || Boolean(recording?.reviewing);
+        const paused = switching || waitingPhase !== "done" || clicked || Boolean(layoutPress) || Boolean(recording?.reviewing);
         if (waitingPhase === "done" && viewer && now >= retryAt) void openControl(true);
-        if (waitingPhase === "done" && state.socket && now >= socketDeadline) retryControl();
+        if (switching && state.socket && now >= socketDeadline) {
+          waitingError = "控制交接超时，未启动回位";
+          state.socket.close(4000);
+        }
+        if (!switching && waitingPhase === "done" && state.socket && now >= socketDeadline) retryControl();
         if (waitingPhase === "moving" && state.socket && now >= socketDeadline) state.socket.close();
         const socket = state.socket;
-        if (["done", "moving"].includes(waitingPhase) && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount === 0 && now - last >= 30) {
+        if (!switching && ["done", "moving"].includes(waitingPhase) && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount === 0 && now - last >= 30) {
           const samples = Object.fromEntries(sides.map(side => {
             const controller = controllers.get(side);
             const pose = viewer && heading && controller ? xrFrame.getPose(controller.gripSpace, space) : null;
@@ -579,27 +650,29 @@ start.onclick = async () => {
           updateCameras(cameraOrder.slice(0, cameraCount), true);
           nextCameraAt = now + 500;
         }
-        let badge = armsReady ? "遥操就绪" : "等待手柄";
-        if (waitingPhase === "homing") {
-          badge = "正在回标定零位";
-        } else if (waitingPhase === "moving") {
-          badge = "正在沿固定路线回位";
-        } else if (waitingPhase === "pending") {
-          badge = waitingError || "摇杆选择 · 扳机确认";
-        } else if (recording?.reviewing) {
-          badge = recording.reviewReady ? "验收 · 摇杆选择 · 扳机确认" : "正在验收…";
-        } else if (recording?.selected) {
-          if (recording.active) badge = `录制中 ${Math.floor(recording.duration)} 秒 · 结束`;
-          else if (recording.start) badge = `${recording.task} · 开始录制`;
-          else badge = `${recording.task} · 等待就绪`;
+        if (cameraVisible && hasTactilePreview && viewer && !tactilePending && now >= nextTactileAt) {
+          tactilePending = true;
+          nextTactileAt = now + 200;
+          fetch(`/record/sensor-preview?preset=${encodeURIComponent(previewKey)}`, {signal: AbortSignal.timeout(600)})
+            .then(response => response.ok ? response.json() : null)
+            .then(data => { if (active === state && cameraVisible) tactile = data; })
+            .catch(() => { tactile = undefined; })
+            .finally(() => { tactilePending = false; });
         }
+        if (waitingError !== shownWaitingError) {
+          shownWaitingError = waitingError;
+          waitingErrorUntil = now + 2500;
+        }
+        let badge = now < waitingErrorUntil ? shownWaitingError : "";
+        if (switching) badge = "正在交接控制…";
+        else if (recordRequestedUntil) badge = "正在等待录制数据流…";
         if (headingHint) {
           badge = headingHint;
           headingHint = "";
           headingHintUntil = now + 2000;
           lastHeadingHint = badge;
         } else if (now < headingHintUntil) badge = lastHeadingHint;
-        windows.render(viewer, now, badge, recording?.active, "", actions, cameraVisible);
+        windows.render(viewer, now, badge, recording?.active, "", actions, cameraVisible, tactile);
         session.requestAnimationFrame(frame);
       } catch (error) {
         finish(state, error.message, true);

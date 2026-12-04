@@ -178,6 +178,7 @@ function render() {
     loaded: Boolean(status),
     selected: Boolean(preset), presetKey: get("preset").value, canWait: Boolean(preset?.waiting_route),
     waitingSide: Object.keys(preset?.waiting_pose_rad || {})[0],
+    preview: preset?.preview,
     canAccept: state === "review", reviewReady: reviewing && !busy, episode: status?.episode_id,
     start: ready && !active && !reviewing && !busy,
     finish: state === "recording" && !busy, active, reviewing,

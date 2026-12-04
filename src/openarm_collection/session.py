@@ -20,6 +20,7 @@ class Collection:
         self.context = {}
         self.previews = {}
         self.tactile_values = {}
+        self.tactile_preview = {}
         self.previous_episode = None
         self.last_state = None
         self.last_metadata = {}

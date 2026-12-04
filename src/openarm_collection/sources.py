@@ -30,6 +30,7 @@ def bind_tactile(collection, reader, name, identity):
                         timestamp_semantics="host_received", baseline="raw_device_output_no_runtime_zero")
     def receive(sample, sequence, timestamp):
         collection.tactile_values[key] = sample.resultant
+        collection.tactile_preview[key] = (timestamp, sample.forces)
         collection.emit(key, timestamp, (sample.resultant, *sample.forces), sequence)
     reader.on_sample = receive
     return lambda: setattr(reader, "on_sample", None)
