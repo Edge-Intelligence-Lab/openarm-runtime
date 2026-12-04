@@ -60,7 +60,8 @@ Each random-ID episode directory contains:
 ```text
 manifest.json       schema, clocks, configuration, quality and completion state
 samples.jsonl       per-source native-time events, not resampled training rows
-arrays/*.npy        lossless camera/depth frames with shape, dtype and SHA256
+videos/*.mp4        one H.264 video per PICO RGB stream, with SHA256 in the manifest
+arrays/*.npy        lossless arrays (including depth and legacy RGB)
 review.json         outcome, acceptance and operator note
 ```
 
@@ -76,8 +77,12 @@ Stream names and meanings:
   command and returned feedback. Every motor retains its own receive timestamp.
   Only completed, validated exchanges produce these events; a partial exchange
   terminates following and makes the open episode incomplete.
-- `camera/<name>`: original BGR uint8 or depth uint16 millimetres, at the capture
-  owner's host receive timestamp. No resizing or lossy codec in the raw archive.
+- `camera/<name>`: BGR uint8 or depth uint16 millimetres, at the capture owner's
+  host receive timestamp. PICO RGB uses H.264/MP4 (`libx264`, CRF 18, about one
+  second between keyframes) at the original dimensions, with one stored frame per
+  sample. The journal stores its zero-based video frame index, original sequence
+  and timestamp. The MP4 clock is nominal playback time, not the alignment clock.
+  Depth and non-PICO collection arrays remain lossless.
 - `tactile/<name>`: raw device output, resultant followed by 68 taxels, each XYZ;
   counts are not silently converted to Newtons or baseline-corrected.
 
@@ -117,9 +122,9 @@ turn into an accepted demonstration merely by selecting “success”.
 `recording` after a crash or drain timeout; only `review` plus an accepted review
 can be exported. `incomplete` and rejected episodes remain on disk. Journal and
 manifest are flushed/fsynced at completion; this is not a power-loss-proof database.
-Raw NPY storage prioritizes fidelity and inspectability; provision SSD capacity
-and validate sustained throughput at the actual camera resolutions before a long
-collection session. A full queue is reported, never silently sampled down.
+PICO recording requires `ffmpeg` (with `libx264`) and `ffprobe` on the launcher host.
+Encoder errors or a video frame count mismatch invalidate the episode. A full
+queue is reported, never silently sampled down.
 
 ```sh
 openarm-runtime collection inspect /data/raw/EPISODE_ID
@@ -127,8 +132,15 @@ openarm-runtime collection recover /data/raw/EPISODE_ID
 openarm-runtime collection review /data/raw/EPISODE_ID --outcome failure --note "grasp missed"
 ```
 
-`recover` reports the readable journal prefix and verifies referenced arrays,
+`recover` reports the readable journal prefix and verifies referenced arrays and videos,
 without overwriting the journal or promoting a crash episode to training-ready.
+To convert a finalized older episode into a separate archive while retaining the
+original and its review:
+
+```sh
+openarm-runtime collection compress /data/raw/EPISODE_ID \
+  --output /data/compressed/EPISODE_ID
+```
 
 ## Reproducible training export
 

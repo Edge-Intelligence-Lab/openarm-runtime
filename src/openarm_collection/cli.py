@@ -16,6 +16,9 @@ def configure(parser):
     review.add_argument("--outcome", choices=("success", "failure", "interrupted"), required=True)
     review.add_argument("--reject", action="store_true")
     review.add_argument("--note", default="")
+    compress = commands.add_parser("compress", help="Copy a legacy RGB episode to separate H.264 videos")
+    compress.add_argument("episode", type=Path)
+    compress.add_argument("--output", type=Path, required=True)
     export = commands.add_parser("export", help="Export accepted episodes offline")
     export.add_argument("episodes", nargs="+", type=Path)
     export.add_argument("--output", type=Path, required=True)
@@ -32,6 +35,10 @@ def run(args):
         print(json.dumps(recover_episode(args.episode), indent=2, ensure_ascii=False))
     elif args.collection_command == "review":
         review_episode(args.episode, args.outcome, accepted=not args.reject, note=args.note)
+    elif args.collection_command == "compress":
+        from .compress import compress_episode
+
+        print(compress_episode(args.episode, args.output))
     else:
         from .export import export_aligned, export_lerobot
         if args.format == "lerobot":

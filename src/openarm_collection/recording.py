@@ -10,6 +10,8 @@ import threading
 import time
 import uuid
 
+from .video_archive import VideoArchive, video_specs
+
 
 def plain(value):
     if is_dataclass(value):
@@ -44,12 +46,15 @@ class Episode:
     """submit never writes to disk or waits for queue space.
 
     Producers transfer ownership of payloads: do not mutate submitted values.
-    Arrays are persisted losslessly by the worker. Both item count and aggregate
+    RGB can be encoded as video; other arrays remain lossless. Both item count and aggregate
     image bytes are bounded. A rejected sample invalidates the entire episode.
     """
-    def __init__(self, root, metadata, streams, *, capacity=512, max_bytes=256 * 1024**2):
+    def __init__(self, root, metadata, streams, *, capacity=512, max_bytes=256 * 1024**2,
+                 compress_rgb=False):
         if type(capacity) is not int or capacity < 1 or type(max_bytes) is not int or max_bytes < 1:
             raise ValueError("Queue limits must be positive integers")
+        self.video_specs = video_specs(streams) if compress_rgb else {}
+        self.videos = {}
         self.path = Path(root) / uuid.uuid4().hex
         self.path.mkdir(parents=True, exist_ok=False)
         self.queue = queue.Queue(capacity)
@@ -95,7 +100,7 @@ class Episode:
 
     def _write(self):
         try:
-            with (self.path / "samples.jsonl").open("x") as file:
+            with VideoArchive(self.path, self.video_specs) as video, (self.path / "samples.jsonl").open("x") as file:
                 index = 0
                 while not self.stop.is_set() or not self.queue.empty():
                     try:
@@ -115,11 +120,14 @@ class Episode:
                         expected = {"bgr8": "uint8", "depth_mm": "uint16"}.get(spec.get("encoding"))
                         if expected and str(data.dtype) != expected:
                             raise ValueError(f"Unexpected dtype: {stream}")
-                        name = f"arrays/{index:09d}.npy"
-                        (self.path / "arrays").mkdir(exist_ok=True)
-                        np.save(self.path / name, data, allow_pickle=False)
-                        data = {"array": name, "shape": list(data.shape), "dtype": str(data.dtype),
-                                "sha256": hashlib.sha256((self.path / name).read_bytes()).hexdigest()}
+                        if stream in self.video_specs:
+                            data = video.append(stream, data)
+                        else:
+                            name = f"arrays/{index:09d}.npy"
+                            (self.path / "arrays").mkdir(exist_ok=True)
+                            np.save(self.path / name, data, allow_pickle=False)
+                            data = {"array": name, "shape": list(data.shape), "dtype": str(data.dtype),
+                                    "sha256": file_hash(self.path / name)}
                     record = dict(stream=stream, sequence=sequence, timestamp=timestamp, data=plain(data))
                     file.write(json.dumps(record, allow_nan=False, separators=(",", ":")) + "\n")
                     with self.lock:
@@ -132,6 +140,7 @@ class Episode:
                     index += 1
                 file.flush()
                 os.fsync(file.fileno())
+                self.videos = video.finish()
         except Exception as exc:
             self.fail(f"{type(exc).__name__}: {exc}")
 
@@ -155,6 +164,8 @@ class Episode:
                     problems.append(f"Missing stream boundary coverage: {name}")
         self.manifest.update(state="incomplete" if problems else "review", reason=reason,
                              quality=dict(problems=problems, streams=self.stats))
+        if self.videos:
+            self.manifest["videos"] = self.videos
         journal = self.path / "samples.jsonl"
         self.manifest["journal_sha256"] = file_hash(journal) if journal.exists() else None
         atomic_json(self.path / "manifest.json", self.manifest)
@@ -177,6 +188,8 @@ def recover_episode(path):
     path = Path(path)
     result = dict(manifest=inspect_episode(path), readable_records=0, problem="")
     try:
+        videos = result["manifest"].get("videos", {})
+        video_counts = {}
         with (path / "samples.jsonl").open() as file:
             for line in file:
                 record = json.loads(line)
@@ -187,7 +200,22 @@ def recover_episode(path):
                         raise ValueError("Array path outside episode")
                     if hashlib.sha256(array.read_bytes()).hexdigest() != data["sha256"]:
                         raise ValueError("Array checksum mismatch")
+                if isinstance(data, dict) and "video_frame" in data:
+                    stream = record["stream"]
+                    info = videos.get(stream)
+                    count = video_counts.get(stream, 0)
+                    if info is None or type(data["video_frame"]) is not int or data["video_frame"] != count:
+                        raise ValueError(f"Missing video or invalid frame index: {stream}")
+                    if count == 0:
+                        video = (path / info["path"]).resolve()
+                        if not video.is_relative_to(path.resolve()) or file_hash(video) != info["sha256"]:
+                            raise ValueError(f"Video checksum or path mismatch: {stream}")
+                    if count >= info["frames"]:
+                        raise ValueError(f"Video frame index out of range: {stream}")
+                    video_counts[stream] = count + 1
                 result["readable_records"] += 1
+        if video_counts != {stream: info["frames"] for stream, info in videos.items()}:
+            raise ValueError("Video journal frame count mismatch")
     except (OSError, ValueError, KeyError) as exc:
         result["problem"] = str(exc)
     return result

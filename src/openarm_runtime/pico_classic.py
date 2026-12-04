@@ -814,6 +814,10 @@ def serve_classic(args):
         recording_presets = load_presets(args.recording_presets)
         if args.task is not None and (not isinstance(recording_presets, dict) or len(recording_presets) != 1):
             raise ValueError("--task must describe exactly one task")
+    if args.collection_profile is not None:
+        from openarm_collection.video_archive import check_video_tools
+
+        check_video_tools()
     if args.smoke:
         app = application()
         assert any(route.resource.canonical == "/input" for route in app.router.routes())
@@ -865,7 +869,7 @@ def serve_classic(args):
     from openarm_collection.sources import configured
     from dataclasses import asdict
 
-    with configured(args.collection_profile) as collection:
+    with configured(args.collection_profile, compress_rgb=True) as collection:
         collection.context.update(follower_profile=asdict(profile),
                                   ik_profile=json.loads(args.ik_profile.read_text()))
         serve(collection)

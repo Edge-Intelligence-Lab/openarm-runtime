@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 
 from .recording import atomic_json, inspect_episode, recover_episode, file_hash
+from .video_archive import VideoFrames
 
 
 def records(path, stream):
@@ -104,7 +105,7 @@ def lerobot_features(manifest):
     return features
 
 
-def training_frame(path, row, manifest):
+def training_frame(path, row, manifest, video=None):
     import numpy as np
     frame = {key: [] for key in ("observation.state", "observation.velocity", "observation.effort", "action")}
     for side in manifest["metadata"]["sides"]:
@@ -124,14 +125,21 @@ def training_frame(path, row, manifest):
             raise ValueError(f"LeRobot export needs complete selected modalities: {name}")
         data = sample["data"]
         if name.startswith("camera/"):
-            source = (Path(path) / data["array"]).resolve()
-            if not source.is_relative_to(Path(path).resolve()):
-                raise ValueError("Array path outside episode")
-            if hashlib.sha256(source.read_bytes()).hexdigest() != data["sha256"]:
-                raise ValueError("Array checksum mismatch")
-            array = np.load(source, allow_pickle=False)
-            if list(array.shape) != data["shape"] or str(array.dtype) != data["dtype"]:
-                raise ValueError("Array metadata mismatch")
+            if "video_frame" in data:
+                if video is None:
+                    with VideoFrames(path, manifest) as single:
+                        array = single.read(name, data["video_frame"])
+                else:
+                    array = video.read(name, data["video_frame"])
+            else:
+                source = (Path(path) / data["array"]).resolve()
+                if not source.is_relative_to(Path(path).resolve()):
+                    raise ValueError("Array path outside episode")
+                if file_hash(source) != data["sha256"]:
+                    raise ValueError("Array checksum mismatch")
+                array = np.load(source, allow_pickle=False)
+                if list(array.shape) != data["shape"] or str(array.dtype) != data["dtype"]:
+                    raise ValueError("Array metadata mismatch")
             frame[f"observation.images.{name.split('/', 1)[1]}"] = (
                 array[:, :, ::-1].copy() if spec["encoding"] == "bgr8" else array.astype(np.float32))
         else:
@@ -160,8 +168,9 @@ def export_lerobot(paths, output, repo_id, fps=20):
                                    robot_type="openarm", features=features, use_videos=False, video_backend="pyav")
     try:
         for path, manifest in zip(paths, manifests):
-            for row in aligned(path, fps):
-                dataset.add_frame(training_frame(path, row, manifest))
+            with VideoFrames(path, manifest) as video:
+                for row in aligned(path, fps):
+                    dataset.add_frame(training_frame(path, row, manifest, video))
             dataset.save_episode()
     finally:
         dataset.finalize()

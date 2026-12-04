@@ -153,7 +153,10 @@ The same menu controls start, end, and review a recording.
 Select **退出遥操** in the menu to exit when no recording is running.
 
 The recorder saves validated arm exchanges and configured sensor streams
-through the [existing raw collection format](../../docs/collection.md).
+through the [collection recorder](../../docs/collection.md). On the launcher
+host, install `ffmpeg` with `libx264` and `ffprobe`. Each RGB view is saved as
+its own H.264 MP4 under the episode's `videos/` directory. `samples.jsonl`
+keeps the original timestamps, video frame indices, joint feedback and commands.
 The arm stream contains pre-command feedback and the dispatched target in
 radians; there is no leader stream in this mode.
 

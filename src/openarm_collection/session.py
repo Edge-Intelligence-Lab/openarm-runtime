@@ -7,8 +7,9 @@ from .recording import Episode, review_episode
 
 
 class Collection:
-    def __init__(self, root, *, capacity=512, max_bytes=256 * 1024**2):
+    def __init__(self, root, *, capacity=512, max_bytes=256 * 1024**2, compress_rgb=False):
         self.root, self.capacity, self.max_bytes = root, capacity, max_bytes
+        self.compress_rgb = compress_rgb
         self.lock = threading.RLock()
         self.operation = threading.Lock()
         self.episode = None
@@ -69,7 +70,7 @@ class Collection:
                     metadata["operator"] = operator
                 specs = copy.deepcopy(specs)
             episode = Episode(self.root, metadata, specs,
-                              capacity=self.capacity, max_bytes=self.max_bytes)
+                              capacity=self.capacity, max_bytes=self.max_bytes, compress_rgb=self.compress_rgb)
             with self.lock:
                 self.episode = episode
                 self.message = f"录制中 · {self.episode.path.name}"

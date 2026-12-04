@@ -17,13 +17,14 @@ except ImportError:
     np = None
 
 
-def fixture(root, images=False):
+def fixture(root, images=False, compress_rgb=False):
     streams = {"robot/right": {"required": True, "max_age_s": .5, "encoding": "mit_exchange"}}
     if images:
-        streams["camera/head"] = dict(required=True, max_age_s=.5, encoding="bgr8", shape=[2, 3, 3])
+        streams["camera/head"] = dict(required=True, max_age_s=.5, encoding="bgr8", shape=[8, 8, 3],
+                                      device=dict(fps=20))
         streams["tactile/left_pad"] = dict(required=True, max_age_s=.5, encoding="xyz_counts", shape=[69, 3])
     episode = Episode(root, dict(sides=["right"], joint_order=[f"right/j{i}" for i in range(1, 9)],
-                                task="synthetic test", operator="test"), streams)
+                                task="synthetic test", operator="test"), streams, compress_rgb=compress_rgb)
     start = time.monotonic() - .25
     for i in range(6):
         t = start + i * .05
@@ -31,7 +32,7 @@ def fixture(root, images=False):
         episode.submit("robot/right", i, t, dict(targets_rad={j: float(i + 10) for j in range(1, 9)},
                                                 observation_before=state, feedback=state))
         if images:
-            episode.submit("camera/head", i, t, np.full((2, 3, 3), [10, 20, 30], dtype=np.uint8))
+            episode.submit("camera/head", i, t, np.full((8, 8, 3), [10, 20, 30], dtype=np.uint8))
             episode.submit("tactile/left_pad", i, t, [[1, 2, 3]] * 69)
     path = episode.finish()
     review_episode(path, "success")
@@ -167,6 +168,42 @@ class CollectionTests(unittest.TestCase):
         array.write_bytes(b"corrupt")
         with self.assertRaisesRegex(ValueError, "checksum"):
             training_frame(path, row, inspect_episode(path))
+
+    @unittest.skipIf(np is None, "numpy optional")
+    def test_video_recording_and_legacy_conversion_preserve_alignment(self):
+        from openarm_collection.compress import compress_episode
+        from openarm_collection.video_archive import VideoFrames, check_video_tools
+
+        try:
+            import cv2  # noqa: F401
+            check_video_tools()
+        except (ImportError, RuntimeError) as exc:
+            self.skipTest(str(exc))
+        legacy = fixture(self.root, images=True)
+        converted = compress_episode(legacy, self.root / "converted")
+        self.assertTrue((legacy / "arrays").is_dir())
+        for path in (converted, fixture(self.root, images=True, compress_rgb=True)):
+            manifest = inspect_episode(path)
+            self.assertFalse((path / "arrays").exists())
+            self.assertEqual(manifest["videos"]["camera/head"]["frames"], 6)
+            self.assertEqual(recover_episode(path)["problem"], "")
+            rows = list(aligned(path, 40))
+            if path == converted:
+                originals = list(aligned(legacy, 40))
+                self.assertEqual([r["source_timestamp"] for r in rows],
+                                 [r["source_timestamp"] for r in originals])
+                for row, original in zip(rows, originals):
+                    for field in ("timestamp", "sequence"):
+                        self.assertEqual(row["streams"]["camera/head"][field],
+                                         original["streams"]["camera/head"][field])
+                    self.assertEqual(row["streams"]["robot/right"], original["streams"]["robot/right"])
+            with VideoFrames(path, manifest) as video:
+                for row in rows:
+                    frame = training_frame(path, row, manifest, video)
+                    np.testing.assert_allclose(frame["observation.images.head"][0, 0], [30, 20, 10], atol=4)
+            with (path / "videos/head.mp4").open("ab") as file:
+                file.write(b"corrupt")
+            self.assertIn("checksum", recover_episode(path)["problem"])
 
     @unittest.skipIf(np is None, "numpy optional")
     def test_native_camera_sink_retains_every_frame_without_snapshot_polling(self):

@@ -36,7 +36,7 @@ def bind_tactile(collection, reader, name, identity):
 
 
 @contextmanager
-def configured(path):
+def configured(path, *, compress_rgb=False):
     """Collection-mode sensor ownership is explicit; never steals service devices."""
     path = Path(path).expanduser().resolve()
     data = json.loads(path.read_text())
@@ -45,7 +45,7 @@ def configured(path):
     resolve = lambda value: (path.parent / value).resolve()
     with ExitStack() as stack:
         collection = Collection(resolve(data["root"]), capacity=data.get("capacity", 512),
-                                max_bytes=data.get("max_bytes", 256 * 1024**2))
+                                max_bytes=data.get("max_bytes", 256 * 1024**2), compress_rgb=compress_rgb)
         stack.callback(collection.close)
         collection.context["collection_profile"] = data
         if data.get("video_profile"):
