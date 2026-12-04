@@ -3,20 +3,20 @@ const defaultWidth = {head: .58, left: .36, right: .36};
 const add = (a, b) => a.map((value, index) => value + b[index]);
 const mul = (a, scalar) => a.map(value => value * scalar);
 const axis = (matrix, offset) => Array.from(matrix.slice(offset, offset + 3));
-// 24-unit line icons. The short label stays visible; focus reveals the full action.
+// 24-unit line icons. The shared focus caption supplies the action label.
 const actionIcons = {
-  "双臂回零": ["回零", "M3 11l9-8 9 8M6 10v11h12V10M10 21v-6h4v6"],
-  "前往等待位": ["待位", "M12 19V5m-5 5 5-5 5 5M4 20h16"],
-  "停止回位": ["停止", "M5 5h14v14H5z"],
-  "开始录制": ["录制", "M20 12a8 8 0 1 0-16 0 8 8 0 1 0 16 0z", true],
-  "结束录制": ["结束", "M5 5h14v14H5z", true],
-  "保存成功": ["成功", "M4 12l5 5L20 6"],
-  "保存失败": ["失败", "M12 3 2 20h20zM12 9v5m0 3h.01"],
-  "弃用": ["弃用", "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"],
-  "显示相机": ["相机", "M3 6h12v12H3zM15 10l6-4v12l-6-4"],
-  "隐藏相机": ["相机", "M3 6h12v12H3zM15 10l6-4v12l-6-4M2 22 22 2"],
-  "标定方向": ["方向", "M12 2v4m0 12v4M2 12h4m12 0h4M18 12a6 6 0 1 0-12 0 6 6 0 1 0 12 0z"],
-  "退出遥操": ["退出", "M11 4H4v16h7M9 12h12m-4-4 4 4-4 4"],
+  "双臂回零": ["M3 11l9-8 9 8M6 10v10h12V10M10 20v-6h4v6"],
+  "前往等待位": ["M12 17V4m-5 5 5-5 5 5M5 20h14"],
+  "停止回位": ["M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z"],
+  "开始录制": ["M20 12a8 8 0 1 0-16 0 8 8 0 1 0 16 0z", true],
+  "结束录制": ["M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z", true],
+  "保存成功": ["M4 12l5 5L20 6"],
+  "保存失败": ["M12 3 2 20h20zM12 9v5m0 3h.01"],
+  "弃用": ["M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"],
+  "显示相机": ["M5 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM15 10l6-4v12l-6-4"],
+  "隐藏相机": ["M5 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM15 10l6-4v12l-6-4M2 22 22 2"],
+  "标定方向": ["M12 2v4m0 12v4M2 12h4m12 0h4M18 12a6 6 0 1 0-12 0 6 6 0 1 0 12 0z"],
+  "退出遥操": ["M11 4H4v16h7M9 12h12m-4-4 4 4-4 4"],
 };
 
 export function createCameraWindows(session, streams, initialScale) {
@@ -110,13 +110,7 @@ export function createCameraWindows(session, streams, initialScale) {
     const direction = axes[strongest];
     if (Math.abs(direction) < .25) stickArmed = true;
     if (stickArmed && Math.abs(direction) > .65) {
-      const columns = Math.min(3, actions.length);
-      if (strongest % 2 && actions.length > columns) {
-        const otherRow = focusedAction < columns ? focusedAction + columns : focusedAction - columns;
-        focusedAction = Math.min(otherRow, actions.length - 1);
-      } else {
-        focusedAction = (focusedAction + Math.sign(direction) + actions.length) % actions.length;
-      }
+      focusedAction = (focusedAction + Math.sign(direction) + actions.length) % actions.length;
       stickArmed = false;
     }
     const pressed = hands.some(({gamepad}) => gamepad.buttons[0]?.pressed);
@@ -148,8 +142,7 @@ export function createCameraWindows(session, streams, initialScale) {
       badge = {canvas, context, texture};
     }
     const {canvas, context, texture} = badge;
-    const columns = Math.min(3, actions.length);
-    canvas.height = 96 + (columns ? Math.ceil(actions.length / columns) * 96 + 44 : 0);
+    canvas.height = actions.length ? 210 : 96;
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.fillStyle = recording ? "#4a272d" : "#15252b";
     context.beginPath();
@@ -174,23 +167,25 @@ export function createCameraWindows(session, streams, initialScale) {
     context.font = "37px sans-serif";
     context.fillText(text, canvas.width / 2 + (keys ? 53 : 0), 48,
                      canvas.width - (keys ? 135 : 30));
+    const spacing = Math.min(92, (canvas.width - 32) / Math.max(1, actions.length));
+    const size = Math.min(68, spacing - 10);
     actions.forEach(([label], index) => {
-      const width = (canvas.width - 24) / columns;
-      const x = 12 + (index % columns) * width;
-      const y = 100 + Math.floor(index / columns) * 96;
-      context.fillStyle = index === focusedAction ? "#8be2d2" : "#30474d";
+      const focused = index === focusedAction;
+      const center = canvas.width / 2 + (index - (actions.length - 1) / 2) * spacing;
+      const y = 90;
+      context.fillStyle = focused ? "#8be2d2" : "#263c43";
       context.beginPath();
-      context.roundRect(x + 4, y, width - 8, 76, 12);
+      context.roundRect(center - size / 2, y, size, size, 15);
       context.fill();
-      const ink = index === focusedAction ? "#102b24" : "#dcfff6";
+      const ink = focused ? "#102b24" : "#dcfff6";
       context.fillStyle = ink;
-      const [short, path, solid] = actionIcons[label] || [label];
-      const center = x + width / 2;
+      const [path, solid] = actionIcons[label] || [];
       if (path) {
         if (!iconPaths.has(path)) iconPaths.set(path, new Path2D(path));
+        const glyph = Math.min(48, size - 12);
         context.save();
-        context.translate(center - 63, y + 22);
-        context.scale(1.3, 1.3);
+        context.translate(center - glyph / 2, y + (size - glyph) / 2);
+        context.scale(glyph / 24, glyph / 24);
         context.strokeStyle = ink;
         context.lineWidth = 1.8;
         context.lineCap = "round";
@@ -199,8 +194,6 @@ export function createCameraWindows(session, streams, initialScale) {
         else context.stroke(iconPaths.get(path));
         context.restore();
       }
-      context.font = "30px sans-serif";
-      context.fillText(short, center + (path ? 15 : 0), y + 38, path ? width - 78 : width - 20);
     });
     if (actions.length) {
       context.fillStyle = "#bfdbd8";
