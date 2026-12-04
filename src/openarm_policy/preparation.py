@@ -136,7 +136,11 @@ class FixedJointPreparation:
         at_ready = max(abs(a-b) for a, b in zip(actual[:7], ready)) <= self.tolerance
         if (not at_ready and self.start_reference is not None
                 and max(abs(a-b) for a, b in zip(actual[:7], self.start_reference)) > self.start_tolerance):
-            raise ValueError("Current pose is outside the declared preparation start region")
+            errors = [abs(a-b) for a, b in zip(actual[:7], self.start_reference)]
+            joint = max(range(len(errors)), key=errors.__getitem__)
+            raise ValueError("Current pose is outside the declared preparation start region: "
+                             f"J{joint + 1} differs by {errors[joint]:.3f} rad "
+                             f"(limit {self.start_tolerance:.3f}); start near the reference pose")
         self.index = len(self.waypoints)-1 if at_ready else 0
         self.origin = self.last = origin
         self.started_at = observation.captured_at
@@ -219,7 +223,10 @@ class FixedJointPreparation:
                     self.index += 1
                     self._segment()
             elif now-self.settling_at > self.settle_timeout:
-                raise TimeoutError(f"Preparation waypoint failed to settle: {waypoint}")
+                errors = [abs(a-b) for a, b in zip(actual, self.goal)]
+                joint = max(range(len(errors)), key=errors.__getitem__)
+                raise TimeoutError(f"Preparation waypoint failed to settle: {waypoint}; "
+                                   f"largest joint error J{joint + 1}: {errors[joint]:.3f} rad")
         else:
             self.frame += 1
         return PreparationStep(command, waypoint, progress, completed, arrival)

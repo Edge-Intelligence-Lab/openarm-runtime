@@ -9,8 +9,7 @@
       "start_reference_rad": [0, 0, 0, 0, 0, 0, 0],
       "start_tolerance_rad": 0.15,
       "waypoints": [
-        {"name": "swing_out", "joints_rad": [0, -1.2, 0, 0.03, 0, 0, 0]},
-        {"name": "raise_elbow", "joints_rad": [0, -1.2, 0, 1.6, 0, 0, 0]}
+        {"name": "lift_elbow", "joints_rad": [0, 0, 0, 2.1, 0, 0, 0]}
       ]
     }
   }

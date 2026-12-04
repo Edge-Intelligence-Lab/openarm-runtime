@@ -222,7 +222,7 @@ def waiting_stage(preset):
         side, [*intermediates, {"name": "task_ready", "joints_rad": joints[:7]},
                {"name": "ready_gripper", "joints_rad": joints[:7], "gripper_rad": joints[7]}],
         start_reference_rad=route["start_reference_rad"], start_tolerance_rad=route["start_tolerance_rad"],
-        velocity_rad_s=.15, gripper_velocity_rad_s=.15,
+        velocity_rad_s=.30, gripper_velocity_rad_s=.30, settle_tolerance_rad=.03,
     )
     return stage
 
