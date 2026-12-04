@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -17,7 +18,7 @@ except ImportError:
     TestClient = None
 
 from openarm_runtime.pico_classic import (
-    CONTROL_START, RECONNECT_CODE, InputSession, application, classic_right, configure,
+    CONTROL_START, RECONNECT_CODE, InputSession, application, classic_right, configure, follow,
     startup_options, tracking_target,
 )
 from openarm_simulation.pico import xr_to_robot
@@ -98,6 +99,33 @@ class StartupProfileTests(unittest.TestCase):
 
 
 class ClassicAdapterTests(unittest.TestCase):
+    def test_prepared_pose_is_held_in_same_arm_context(self):
+        import numpy as np
+
+        session = InputSession(clock=lambda: 0.)
+        session.submit((0, 0, 0, 0, 0, 0, 1), False)
+        session.preparation = object()
+        ready = (.1,) * 8
+        arm = Mock(base=dict.fromkeys(range(1, 9), 0.),
+                   states={j: SimpleNamespace(position=q) for j, q in enumerate(ready, 1)})
+        arm.track.side_effect = lambda _: session.stop()
+        chain = SimpleNamespace(model=SimpleNamespace(lowerPositionLimit=np.full(7, -3.),
+                                                      upperPositionLimit=np.full(7, 3.)),
+                                indices=np.arange(7), signs=np.ones(7), offsets=np.zeros(7))
+        events = []
+
+        @contextmanager
+        def opened(*_args):
+            events.append("enable")
+            yield arm
+            events.append("disable")
+
+        with patch("openarm_runtime.pico_classic.prepare_held_arm", return_value=ready) as prepare:
+            follow(session, SimpleNamespace(rate_hz=20), chain, side="left", open_arm=opened)
+        self.assertIs(prepare.call_args.args[1], arm)
+        arm.track.assert_called_once_with(dict(enumerate(ready, 1)))
+        self.assertEqual(events, ["enable", "disable"])
+
     def test_runtime_preflight_gravity_and_verified_cleanup(self):
         profile, chain = Mock(), Mock()
         bus, gravity = Mock(), Mock(mode="active")
@@ -460,7 +488,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/")
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         page = await response.text()
-        self.assertIn(f'socket.send("{CONTROL_START}")', page)
+        self.assertIn(f'command = "{CONTROL_START}"', page)
         for old_start in ("start", "start/2", "start/3"):
             async with await self.connect() as socket:
                 await socket.send_str(old_start)

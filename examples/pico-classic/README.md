@@ -88,13 +88,10 @@ python3 examples/pico-classic/launch.py config/deployment.local.json \
 
 The cameras are optional. Use `--left-wrist-camera` and `--right-wrist-camera`
 with the corresponding stable V4L2 device paths to place wrist windows beside
-the head view. In immersive mode, press left **Y** or right **B** to pause
-following and recenter the windows in front of your current view. Use the
-hand that opened layout mode: point at a window and hold the trigger to drag
-it, or point away from the windows and hold the trigger to move the group.
-Push the thumbstick vertically over a window to resize it. Press **Y/B**
-again to leave layout mode, then release grips and triggers before resuming.
-Adjusting the view does not change the arm control heading or stop an active recording.
+the head view. The camera windows follow the headset. Use **显示相机 / 隐藏相机**
+in the immersive menu to toggle the preview. Use **标定方向** while looking ahead
+to redefine the control heading without moving or reconnecting the arm.
+Changing the view does not change the recording streams.
 
 Use `--allow-unreadable-mode` for an installation verified to use MIT mode
 when RID10 readback times out. A readable non-MIT mode fails preflight.
@@ -147,7 +144,8 @@ menu item, then press the index trigger to confirm. The route specifies a start 
 The arm settles at each waypoint before moving on, then reaches the target
 and sets the gripper opening. It refuses an out-of-region starting pose.
 This is a fixed joint route, not collision planning; confirm clearance.
-After arrival at the waiting pose, the headset connects to manual following.
+After arrival at the waiting pose, the same motor control session holds the
+pose and hands control to manual following without disabling the arm.
 The same menu controls start, end, and review a recording.
 
 The recorder saves validated arm exchanges and configured sensor streams

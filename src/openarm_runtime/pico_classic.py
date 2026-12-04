@@ -15,6 +15,7 @@ import secrets
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 from .config import Profile
 from .joints import JOINT_LIMITS
@@ -47,6 +48,7 @@ class InputSession:
         self.lock = threading.Lock()
         self.ready = threading.Event()
         self.arm_ready = threading.Event()
+        self.preparation = None
         self.observe = None
         self.stopped = False
         self.latest = None
@@ -267,6 +269,40 @@ def refine_posture(chain, reference, primary, target, preferred, lower, upper, p
     return trial
 
 
+def prepare_held_arm(session, arm, route, period, bounds):
+    from openarm_policy.contracts import ActionSpec, Context, Observation, SensorSample
+    from openarm_policy.robots import joint_spec, state_specs
+
+    side = route.side
+    spec = ActionSpec(joint_spec((side,)).names, tuple(bounds[:, 0]), tuple(bounds[:, 1]))
+    route.bind(SimpleNamespace(spec=spec), Context(spec, state_specs((side,)), 1 / period))
+
+    def observe(sequence):
+        states = [arm.states[mid] for mid in range(1, 9)]
+        sample = SensorSample(sequence, min(state.received_at for state in states),
+                              tuple((s.position, s.velocity, s.torque) for s in states))
+        return Observation(sequence, time.monotonic(), {f"robot/{side}": (sample,)})
+
+    reference = tuple(arm.targets[mid] for mid in range(1, 9))
+    if session.cancelled():
+        return None
+    route.begin(observe(0), commanded_joints=reference)
+    sequence = 0
+    while not session.cancelled():
+        started = time.monotonic()
+        sequence += 1
+        step = route.step(observe(sequence))
+        if session.cancelled():
+            break
+        arm.track(dict(enumerate(step.values, 1)))
+        if step.completed:
+            return step.values
+        delay = period - (time.monotonic() - started)
+        if delay > 0:
+            time.sleep(delay)
+    return None
+
+
 def follow(session, profile, chain, *, open_arm=classic_right, side="right", velocity=.25):
     """Hold between clutches and rate-limit progress toward the latest pose."""
     import numpy as np
@@ -294,8 +330,14 @@ def follow(session, profile, chain, *, open_arm=classic_right, side="right", vel
 
     arm_options = {"observe": session.observe} if session.observe is not None else {}
     with open_arm(profile, session.cancelled, chain, **arm_options) as arm:
+        await_release = session.preparation is not None
+        initial = [arm.base[i] for i in range(1, 9)]
+        if session.preparation is not None:
+            initial = prepare_held_arm(session, arm, session.preparation, period, bounds)
+            if initial is None:
+                return
         session.arm_ready.set()
-        reference = np.array([arm.base[i] for i in range(1, 9)])
+        reference = np.array(initial)
         aperture = reference[7]
         grip_min, grip_max = bounds[7]
         direction = 1 if side == "right" else -1
@@ -304,6 +346,9 @@ def follow(session, profile, chain, *, open_arm=classic_right, side="right", vel
         while not session.cancelled():
             started = time.monotonic()
             pose, grip, trigger, joystick = session.sample()
+            if await_release:
+                await_release = grip or trigger
+                grip = False
             measured = np.array([arm.states[i].position for i in range(1, 9)])
             if (np.any(measured < bounds[:, 0] - math.radians(.5))
                     or np.any(measured > bounds[:, 1] + math.radians(.5))):
@@ -353,13 +398,13 @@ def follow(session, profile, chain, *, open_arm=classic_right, side="right", vel
                 time.sleep(delay)
 
 
-def calibrated_home_session(profile, *, allow_unreadable_mode, route=None):
+def calibrated_home_session(profile, *, allow_unreadable_mode):
     from openarm_policy.calibrated_home import CalibratedZeroReturn
     from openarm_policy.robots import ClassicRobot
     from openarm_policy.session import PolicySession, SessionConfig
 
-    stage = route or CalibratedZeroReturn({side: dict.fromkeys(range(1, 9), 0.) for side in SIDES})
-    sides = (route.side,) if route else SIDES
+    sides = SIDES
+    stage = CalibratedZeroReturn({side: dict.fromkeys(range(1, 9), 0.) for side in sides})
     for side in sides:
         profile.make_gravity(side, required=True)
     config = SessionConfig(control_hz=profile.rate_hz)
@@ -524,23 +569,22 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                 waiting = first.data.startswith("wait/")
                 if first.data not in (CONTROL_START, "home") and not waiting:
                     return socket
-                if first.data == "home" or waiting:
-                    if not waiting and not home_available:
+                route = None
+                if waiting:
+                    preset = recorder.presets.get(first.data.removeprefix("wait/"), {}) if recorder and profile is not None else {}
+                    if not preset.get("waiting_route") or recorder.collection.status_snapshot()["episode_id"]:
+                        await socket.send_json({"error": "没有固定等待路线，或上一条录像尚未结束和验收"})
+                        return socket
+                    from .pico_collection import waiting_stage
+
+                    route = waiting_stage(preset)
+                if first.data == "home":
+                    if not home_available:
                         await socket.send_json({"error": "Calibrated zero requires both arms"})
                         return socket
-                    options = {}
-                    if waiting:
-                        key = first.data.removeprefix("wait/")
-                        preset = recorder.presets.get(key, {}) if recorder and profile is not None else {}
-                        if not preset.get("waiting_route") or recorder.collection.status_snapshot()["episode_id"]:
-                            await socket.send_json({"error": "没有固定等待路线，或上一条录像尚未结束和验收"})
-                            return socket
-                        from .pico_collection import waiting_stage
-
-                        options["route"] = waiting_stage(preset)
                     active_socket = socket
                     try:
-                        session = calibrated_home_session(profile, allow_unreadable_mode=allow_unreadable_mode, **options)
+                        session = calibrated_home_session(profile, allow_unreadable_mode=allow_unreadable_mode)
                         await return_home(socket, session)
                     except Exception as exc:
                         LOG.exception("PICO calibrated return failed")
@@ -551,6 +595,8 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                     await socket.send_json({"error": "Offline smoke mode"})
                     return socket
                 sessions = active_sessions = {side: InputSession() for side in sides}
+                if route is not None:
+                    sessions[route.side].preparation = route
                 active_socket = socket
                 def start_arm(side, session):
                     if recorder is not None:
@@ -583,8 +629,10 @@ def application(profile=None, chain=None, *, token=None, camera=None, cameras=No
                             if recorder is not None:
                                 recorder.set_tracking(name for name, current in sessions.items()
                                                       if current.arm_ready.is_set() and not current.stopped)
-                            if reason in INPUT_LOSS_REASONS:
+                            if reason in INPUT_LOSS_REASONS and (session.preparation is None or session.arm_ready.is_set()):
                                 reconnectable_arms.add(side)
+                            elif session.preparation is not None and not session.arm_ready.is_set():
+                                raise RuntimeError(reason)
                         if not tasks:
                             break
                         if incoming not in done:

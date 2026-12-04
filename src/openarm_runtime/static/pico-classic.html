@@ -120,7 +120,7 @@
         <label>窗口初始大小 <input id="camera-scale" type="range" min=".55" max="1.35" value="1" step=".05"></label>
       </div>
       <svg class="controller-guide" viewBox="0 0 320 136" role="img" aria-labelledby="controller-title">
-        <title id="controller-title">右手柄示意，左手 X 对应 A、Y 对应 B。A/X 录制，B/Y 调视图，长按 B/Y 退出。松开侧握键后用摇杆选菜单，扣扳机确认。</title>
+        <title id="controller-title">右手柄示意，左手 X 对应 A、Y 对应 B。A/X 录制，长按 B/Y 退出。松开侧握键后用摇杆选菜单，扣扳机确认。</title>
         <g fill="none" stroke="#607981" stroke-width="1.2">
           <path d="M151 13c-23 2-34 19-33 38 1 15 8 24 16 31l8 36c3 14 25 15 31 1l11-34c14-8 22-19 22-35 0-22-17-40-39-38z" fill="#202f36"/>
           <path d="M83 18h36l16 11M58 103h48l27-28M198 45h22l13-3M185 69h34l14 14"/>
@@ -135,11 +135,9 @@
         <text class="key" x="6" y="20">推摇杆</text>
         <text x="6" y="37">微调夹爪</text>
         <text x="6" y="107">侧握键</text>
-        <text x="238" y="42">Y / B 调视图</text>
-        <text x="238" y="57">长按退出</text>
+        <text x="238" y="42">Y / B 长按退出</text>
         <text x="238" y="87">X / A 录制</text>
-        <text x="220" y="116">扳机拖动</text>
-        <text x="220" y="132">推摇杆缩放</text>
+        <text x="220" y="116">扳机确认菜单</text>
       </svg>
     </section>
   </div>
@@ -337,20 +335,23 @@ start.onclick = async () => {
     let nextCameraAt = Infinity;
     let armsReady = false;
     const windows = createCameraWindows(session,
-      new Map(cameras.map(name => [name, images.get(name)])), Number(scale.value), cameraVisible,
-      visible => {
-        cameraVisible = visible;
-        if (!visible) {
-          cameraCount = 0;
-          updateCameras([], false);
-        }
-        nextCameraAt = visible && armsReady ? performance.now() + 500 : Infinity;
-      });
+      new Map(cameras.map(name => [name, images.get(name)])), Number(scale.value));
+    let headingHint = "";
+    let lastHeadingHint = "";
+    let headingHintUntil = 0;
+
+    function toggleCameras() {
+      cameraVisible = !cameraVisible;
+      if (!cameraVisible) {
+        cameraCount = 0;
+        updateCameras([], false);
+      }
+      nextCameraAt = cameraVisible ? performance.now() : Infinity;
+    }
     const releaseBeforeGrip = new Set(sides);
     const waitForNeutral = new Set(sides);
     let heading = null;
     space.addEventListener("reset", event => {
-      windows.reset();
       if (!heading) return;
       if (!event.transform) {
         finish(state, "头显重置了坐标，请重新开始以确定前方。", true);
@@ -359,7 +360,7 @@ start.onclick = async () => {
       // The reset gives the new axes expressed in the old frame. Compose
       // them with the original heading instead of sampling the user's gaze.
       heading = composeRotation(heading, event.transform.orientation);
-      retryControl();
+      for (const side of sides) releaseBeforeGrip.add(side);
     });
 
     let last = -Infinity;
@@ -388,7 +389,7 @@ start.onclick = async () => {
       message("遥操连接中断，正在自动重连…");
     }
 
-    async function openControl(reconnecting = false) {
+    async function openControl(reconnecting = false, command = "start/4") {
       retryAt = Infinity;
       try {
         if (reconnecting && !await connect(state)) return;
@@ -400,7 +401,7 @@ start.onclick = async () => {
           if (state.socket !== socket || active !== state) return;
           last = -Infinity;
           socketDeadline = performance.now() + 1500;
-          socket.send("start/4");
+          socket.send(command);
           message(reconnecting ? "已重连，等待手柄和机械臂就绪…" : "请平视正前方，等待手柄定位…");
         };
         socket.onmessage = (event) => {
@@ -408,6 +409,11 @@ start.onclick = async () => {
           socketDeadline = performance.now() + 1500;
           const reply = JSON.parse(event.data);
           if (!reply.arms) {
+            if (waitingPhase === "moving") {
+              waitingError = reply.error || "回位连接结束";
+              socket.close();
+              return;
+            }
             finish(state, reply.error || "控制服务已结束。", true);
             return;
           }
@@ -415,6 +421,10 @@ start.onclick = async () => {
             if (value in closeMessages) waitForNeutral.add(side);
           }
           const values = Object.values(reply.arms);
+          if (waitingPhase === "moving" && reply.arms[waitingSide] === "ready") {
+            waitingPhase = "done";
+            for (const side of sides) releaseBeforeGrip.add(side);
+          }
           if (!armsReady && values.includes("ready") && !values.includes("starting")) {
             armsReady = true;
             retryDelay = 250;
@@ -428,6 +438,12 @@ start.onclick = async () => {
         };
         socket.onclose = event => {
           if (state.socket !== socket || active !== state) return;
+          if (waitingPhase === "moving") {
+            state.socket = null;
+            waitingPhase = "pending";
+            if (!waitingError) waitingError = "回位中断";
+            return;
+          }
           if (recoverableCloses.has(event.code)) retryControl();
           else finish(state, closeMessages[event.reason] ?? (event.reason || "连接已关闭。请重新开始。"), true);
         };
@@ -438,6 +454,7 @@ start.onclick = async () => {
       }
     }
     const waitingPreset = recordingState?.canWait ? recordingState.presetKey : null;
+    const waitingSide = recordingState?.waitingSide;
     let waitingPhase = waitingPreset ? "pending" : "done";
     let waitingError = "";
     if (waitingPreset && cameraVisible) nextCameraAt = performance.now() + 500;
@@ -447,6 +464,10 @@ start.onclick = async () => {
       if (waitingPhase !== "pending") return;
       waitingPhase = command === "home" ? "homing" : "moving";
       waitingError = "";
+      if (command !== "home") {
+        void openControl(false, command);
+        return;
+      }
       const socket = new WebSocket("wss://" + location.host + "/input");
       state.socket = socket;
       let arrived = false;
@@ -459,12 +480,8 @@ start.onclick = async () => {
       socket.onclose = () => {
         if (active !== state) return;
         state.socket = null;
-        const ready = arrived && command !== "home";
-        waitingPhase = ready ? "done" : "pending";
-        if (ready) {
-          for (const side of sides) waitForNeutral.add(side);
-          void openControl();
-        } else if (arrived) waitingError = "已回零 · 可前往等待位";
+        waitingPhase = "pending";
+        if (arrived) waitingError = "已回零 · 可前往等待位";
         else if (!waitingError) waitingError = "回位已停止";
       };
     }
@@ -480,7 +497,6 @@ start.onclick = async () => {
         const layoutHand = hands.find(controller => controller.gamepad.buttons[5]?.pressed)?.handedness;
         const recording = recordingState;
         const neutral = !hands.some(({gamepad}) => gamepad.buttons[0]?.pressed || gamepad.buttons[1]?.pressed);
-        let editRequested = null;
         if (!viewer || !hands.length) {
           layoutPress = null;
           layoutArmed = false;
@@ -494,13 +510,9 @@ start.onclick = async () => {
             }
           }
         } else if (!layoutHand) {
-          if (layoutPress && !layoutPress.consumed && controllers.has(layoutPress.hand)) {
-            if (!recording?.reviewing && waitingPhase === "done") editRequested = layoutPress.hand;
-          }
           layoutPress = null;
           layoutArmed = true;
         }
-        const editing = windows.update(viewer, xrFrame, space, controllers, now, editRequested);
         const recordPressed = hands.some(controller => controller.gamepad.buttons[4]?.pressed);
         const post = data => recordingFrame?.contentWindow.postMessage(data, location.origin);
         const review = outcome => post({recordingReview: {outcome, episode: recording.episode}});
@@ -513,22 +525,34 @@ start.onclick = async () => {
           }]]
           : recording?.reviewReady ? (recording.canAccept ? reviewChoices : ["discard"])
             .map(outcome => [reviewLabels[outcome], () => review(outcome)])
-          : !editing && recording?.finish ? [["结束录制", () => post({recordingToggle: true})]]
-          : !editing && recording?.start ? [["开始录制", () => post({recordingToggle: true})]] : [];
+          : recording?.finish ? [["结束录制", () => post({recordingToggle: true})]]
+          : recording?.start ? [["开始录制", () => post({recordingToggle: true})]] : [];
+        actions.push([cameraVisible ? "隐藏相机" : "显示相机", toggleCameras]);
+        if (waitingPhase === "pending" || waitingPhase === "done") {
+          actions.push(["标定方向", () => {
+            const calibrated = inverseHeading(viewer.transform.orientation);
+            headingHint = calibrated ? "方向已标定" : "请平视后重试";
+            if (calibrated) {
+              heading = calibrated;
+              for (const side of sides) releaseBeforeGrip.add(side);
+            }
+          }]);
+        }
         const gripsReleased = !hands.some(({gamepad}) => gamepad.buttons[1]?.pressed);
         const clicked = windows.selectAction(viewer, hands, actions, gripsReleased && !layoutHand);
         if (active !== state) return;
-        if (!clicked && waitingPhase === "done" && viewer && recordPressed && !recordingButton && !layoutHand && !editRequested && neutral) {
-          if (!editing && !recording?.reviewing && (recording?.start || recording?.finish)) {
+        if (!clicked && waitingPhase === "done" && viewer && recordPressed && !recordingButton && !layoutHand && neutral) {
+          if (!recording?.reviewing && (recording?.start || recording?.finish)) {
             post({recordingToggle: true});
           }
         }
         recordingButton = !viewer || !hands.length || recordPressed;
-        const paused = editing || Boolean(layoutPress) || Boolean(recording?.reviewing);
+        const paused = waitingPhase !== "done" || clicked || Boolean(layoutPress) || Boolean(recording?.reviewing);
         if (waitingPhase === "done" && viewer && now >= retryAt) void openControl(true);
         if (waitingPhase === "done" && state.socket && now >= socketDeadline) retryControl();
+        if (waitingPhase === "moving" && state.socket && now >= socketDeadline) state.socket.close();
         const socket = state.socket;
-        if (waitingPhase === "done" && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount === 0 && now - last >= 30) {
+        if (["done", "moving"].includes(waitingPhase) && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount === 0 && now - last >= 30) {
           const samples = Object.fromEntries(sides.map(side => {
             const controller = controllers.get(side);
             const pose = viewer && heading && controller ? xrFrame.getPose(controller.gripSpace, space) : null;
@@ -540,7 +564,7 @@ start.onclick = async () => {
               if (grip || trigger) return [side, null];
               waitForNeutral.delete(side);
             }
-            if (paused || editRequested) releaseBeforeGrip.add(side);
+            if (paused) releaseBeforeGrip.add(side);
             else if (!grip && !trigger) releaseBeforeGrip.delete(side);
             return [side, {
               pose: controllerPose(pose.transform, heading),
@@ -569,16 +593,19 @@ start.onclick = async () => {
           badge = waitingError || "摇杆选择 · 扳机确认";
         } else if (recording?.reviewing) {
           badge = recording.reviewReady ? "验收 · 摇杆选择 · 扳机确认" : "正在验收…";
-        } else if (editing) {
-          badge = recording?.active ? "视图调整 · 仍在录制" : "遥操暂停 · 调整视图";
-          keys = "YB";
         } else if (recording?.selected) {
           if (recording.active) badge = `录制中 ${Math.floor(recording.duration)} 秒 · 结束`;
           else if (recording.start) badge = `${recording.task} · 开始录制`;
           else badge = `${recording.task} · 等待就绪`;
           if (recording.start || recording.finish) keys = "XA";
         }
-        windows.render(viewer, now, badge, recording?.active, keys, actions);
+        if (headingHint) {
+          badge = headingHint;
+          headingHint = "";
+          headingHintUntil = now + 2000;
+          lastHeadingHint = badge;
+        } else if (now < headingHintUntil) badge = lastHeadingHint;
+        windows.render(viewer, now, badge, recording?.active, keys, actions, cameraVisible);
         session.requestAnimationFrame(frame);
       } catch (error) {
         finish(state, error.message, true);
